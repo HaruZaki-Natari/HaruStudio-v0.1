@@ -2,7 +2,11 @@
 
 สตูดิโอ 3D แบบ mobile-first สำหรับปั้นโมเดลและทำ animation ให้พร้อมนำเข้า Roblox Studio โดยสร้าง core ใหม่จากบทเรียนของ [HaruStudio 3.0.1](https://github.com/HaruZaki-Natari/HaruStudio)
 
-> สถานะ: v0.1 เป็น browser prototype ที่รันได้จริงในแท็บ ยังไม่ใช่ Android native และยังไม่มีระบบโปรเจกต์ถาวร งานในแท็บจะหายเมื่อรีเฟรช
+> สถานะ: v0.1 เป็น browser prototype ที่รันได้จริงในแท็บ และมี APK wrapper สำหรับ Android ผ่าน Capacitor ยังไม่ใช่ Android native และยังไม่มีระบบโปรเจกต์ถาวร งานในแท็บจะหายเมื่อรีเฟรช
+
+## ดาวน์โหลด APK
+
+ดาวน์โหลดได้จาก [GitHub Release v0.1](https://github.com/HaruZaki-Natari/HaruStudio-v0.1/releases/tag/v0.1) ไฟล์ `HaruStudio-v0.1.apk` เป็น debug build สำหรับทดสอบ ไม่ใช่ build สำหรับ Play Store และต้องล็อกอิน GitHub ที่มีสิทธิ์เข้าถึง private repo นี้
 
 ## สิ่งที่ทำได้
 
@@ -72,7 +76,8 @@ Core export ไม่ผูกกับ DOM เพื่อให้ทดสอ
 
 - ยังไม่มี texture painting, UV editor หรือ import โมเดลจากภายนอก
 - ยังไม่มี VFX, cloud save หรือระบบโปรเจกต์ถาวร
-- ยังไม่มี Android native; Android และ PWA packaging อยู่ใน roadmap
+- APK เป็น Capacitor WebView wrapper ไม่ใช่ Android native; PWA packaging และ native modules อยู่ใน roadmap
+- บน Android ปุ่ม export จะเปิด share sheet เพื่อบันทึกไฟล์ ไม่ได้ดาวน์โหลดลงโฟลเดอร์ Downloads โดยตรง
 - animation ต้องใช้ rig ให้ตรงกับ R6/R15 และควรตรวจใน Roblox อีกครั้ง
 - ยังไม่มี IK, constraint หรือ curve editor
 - mesh ที่เกิน 20,000 triangles ต่อชิ้นควรแบ่งก่อนใช้เป็น MeshPart; ตัวเลขนี้เป็น guardrail ของแอป ไม่ใช่การรับประกันว่า Roblox จะรับทุกกรณี
