@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import { Viewer } from './viewer.js';
 import { validateModel } from '../lib/validate.js';
 import { buildGltf } from '../lib/gltf.js';
@@ -621,7 +624,31 @@ function tickAnimation(dt) {
   }
 }
 
-function downloadText(filename, text, mime = 'text/plain') {
+function textToBase64(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary);
+}
+
+async function downloadText(filename, text, mime = 'text/plain') {
+  if (Capacitor.isNativePlatform()) {
+    const result = await Filesystem.writeFile({
+      path: filename,
+      data: textToBase64(text),
+      directory: Directory.Cache,
+      recursive: true,
+    });
+    await Share.share({
+      title: filename,
+      url: result.uri,
+      dialogTitle: 'บันทึกหรือแชร์ไฟล์',
+    });
+    return;
+  }
+
   const blob = new Blob([text], { type: `${mime};charset=utf-8` });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
@@ -638,7 +665,7 @@ function snapshotForExport() {
   return viewer.snapshotModel();
 }
 
-function exportModel(kind) {
+async function exportModel(kind) {
   try {
     const snapshot = snapshotForExport();
     const validation = validateModel(snapshot);
@@ -652,16 +679,16 @@ function exportModel(kind) {
     }
     if (kind === 'gltf') {
       const text = buildGltf(snapshot);
-      downloadText('haru-scene.gltf', text, 'model/gltf+json');
-      showToast('ดาวน์โหลด haru-scene.gltf แล้ว');
+      await downloadText('haru-scene.gltf', text, 'model/gltf+json');
+      showToast('ส่งออก haru-scene.gltf แล้ว');
     } else {
       const built = buildObj(snapshot, { mtlName: 'haru-scene.mtl' });
       if (kind === 'mtl') {
-        downloadText('haru-scene.mtl', built.mtl, 'text/plain');
-        showToast('ดาวน์โหลด haru-scene.mtl แล้ว');
+        await downloadText('haru-scene.mtl', built.mtl, 'text/plain');
+        showToast('ส่งออก haru-scene.mtl แล้ว');
       } else {
-        downloadText('haru-scene.obj', built.obj, 'text/plain');
-        showToast('ดาวน์โหลด haru-scene.obj แล้ว · โหลด MTL แยกถ้าต้องการวัสดุ');
+        await downloadText('haru-scene.obj', built.obj, 'text/plain');
+        showToast('ส่งออก haru-scene.obj แล้ว · โหลด MTL แยกถ้าต้องการวัสดุ');
       }
     }
   } catch (error) {
@@ -669,7 +696,7 @@ function exportModel(kind) {
   }
 }
 
-function exportAnimation(rigId) {
+async function exportAnimation(rigId) {
   try {
     const clip = ensureClip(rigId);
     const validation = validateClip(clip);
@@ -679,8 +706,8 @@ function exportAnimation(rigId) {
     }
     const xml = buildKeyframeSequenceRbxmx(clip);
     const filename = `haru-${rigId.toLowerCase()}-${safeName(clip.name, 'clip')}.rbxmx`;
-    downloadText(filename, xml, 'application/xml');
-    showToast(`ดาวน์โหลด ${filename} แล้ว`);
+    await downloadText(filename, xml, 'application/xml');
+    showToast(`ส่งออก ${filename} แล้ว`);
   } catch (error) {
     showToast(`Export animation ไม่สำเร็จ: ${error.message}`, 'error');
   }
