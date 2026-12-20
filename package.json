@@ -1,0 +1,22 @@
+{
+  "name": "harustudio-v0.1",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Haru Studio v0.1 — mobile-first 3D sculpting and Roblox export studio",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.4"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}
