@@ -1,12 +1,16 @@
-# Haru Studio v0.5 Preview
+# Haru Studio v0.6 Preview
 
 An experimental Android 3D modeling and sculpting workspace. This is a debug preview, not a production release. Rig, avatar and animation tools have been removed. Existing project files retain legacy clip data, but it cannot be edited or exported here.
 
 ## Download
 
-[Haru Studio v0.5 Preview](https://github.com/HaruZaki-Natari/HaruStudio-v0.1/releases/tag/v0.5-preview) — APK, USB MCP bridge and connection instructions.
+[Haru Studio v0.6 Preview](https://github.com/HaruZaki-Natari/HaruStudio-v0.1/releases/tag/v0.6-preview) — APK, USB MCP bridge and connection instructions.
 
 The APK is debug-signed. A different signing key may prevent installation over an earlier build. **Back up your `.haru` projects before changing builds. Uninstalling or clearing app data may delete them.** Neither installation nor touch behavior has been verified on a physical device in this environment.
+
+## Experimental MCP
+
+This preview includes a self-hosted cloud relay option and `get_capabilities`. There is **no hosted relay**, OAuth, image upload or direct Roblox publishing. Only trusted single-operator testing is intended; see [cloud relay documentation](docs/MCP-CLOUD.md) for requirements and risks. MCP scene reading and editing are off by default. End-to-end Android and third-party-client tests remain outstanding.
 
 ## MCP via USB
 

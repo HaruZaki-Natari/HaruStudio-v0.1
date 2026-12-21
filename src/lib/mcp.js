@@ -2,6 +2,7 @@
 // transport authenticates before dispatching to this module.
 const supportedVersions = new Set(['2025-03-26', '2025-06-18', '2025-11-25']);
 const schemas = [
+  { name: 'get_capabilities', description: 'Describe available Haru features, supported exports, limitations, and editing permissions.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'get_scene', description: 'Read the current project name, object list and environment.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'add_part', description: 'Add one supported part at the center of the current view. This modifies the open project; the user must save it.', inputSchema: { type: 'object', properties: { kind: { type: 'string', description: 'A primitive kind returned by list_parts.' } }, required: ['kind'], additionalProperties: false } },
   { name: 'list_parts', description: 'List the primitive kinds available in Haru Studio.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
@@ -15,7 +16,7 @@ export function processMcpMessage(request, actions) {
   try {
     if (request.method === 'initialize') {
       const wanted = request.params?.protocolVersion;
-      return ok({ protocolVersion: supportedVersions.has(wanted) ? wanted : '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'haru-studio', version: '0.5.0-preview' }, instructions: 'Changes apply to the open Haru project and are not automatically saved.' });
+      return ok({ protocolVersion: supportedVersions.has(wanted) ? wanted : '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'haru-studio', version: '0.6.0-preview' }, instructions: 'Changes apply to the open Haru project and are not automatically saved.' });
     }
     if (request.method === 'ping') return ok({});
     if (request.method === 'tools/list') return ok({ tools: schemas });
@@ -25,7 +26,9 @@ export function processMcpMessage(request, actions) {
       const args = params?.arguments ?? {};
       if (!args || typeof args !== 'object' || Array.isArray(args)) return fail(-32602, 'Invalid tool arguments');
       if (!schemas.some((tool) => tool.name === name)) return fail(-32602, 'Unknown tool');
+      if (name !== 'add_part' && Object.keys(args).length) return fail(-32602, 'Unexpected arguments');
       let result;
+      if (name === 'get_capabilities') result = actions.getCapabilities();
       if (name === 'get_scene') result = actions.getScene();
       if (name === 'list_parts') result = actions.listParts();
       if (name === 'add_part') {

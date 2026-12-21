@@ -94,7 +94,10 @@ public class HaruMcpPlugin extends Plugin {
         do { port = randomPort(); } while (port == previous);
         savePort(); call.resolve(status());
     }
-    @Override protected void handleOnPause() { stopServer(); }
+    @Override protected void handleOnPause() {
+        stopServer();
+        getActivity().runOnUiThread(() -> getBridge().getWebView().evaluateJavascript("window.__haruStopCloud && window.__haruStopCloud()", null));
+    }
     @Override protected void handleOnDestroy() { stopServer(); }
 
     private class McpServer extends NanoHTTPD {
