@@ -1,7 +1,7 @@
 {
   "name": "harustudio-v0.1",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "type": "module",
   "description": "Haru Studio — mobile-first 3D modeling prototype",
   "scripts": {
@@ -15,8 +15,7 @@
     "@capacitor/core": "^7.6.11",
     "@capacitor/filesystem": "^7.1.9",
     "@capacitor/share": "^7.0.4",
-    "three": "^0.187.0",
-    "ws": "^8.23.4"
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@capacitor/cli": "^7.6.11",

@@ -6,7 +6,6 @@ import { PRIMITIVES } from '../lib/primitives.js';
 import { buildParticleCommand, buildParticleRbxmx } from '../lib/vfx.js';
 import { DEFAULT_ENVIRONMENT } from '../lib/environment.js';
 import { processMcpMessage } from '../lib/mcp.js';
-import { connectCloudRelay, relayOrigin } from '../lib/mcp-cloud.js';
 import { parseProjectFile, projectContentFingerprint, PROJECT_FILE_LIMIT } from '../lib/project-file.js';
 import { validateModel } from '../lib/validate.js';
 import { buildGltf, buildGlb, base64FromBytes } from '../lib/gltf.js';
@@ -483,7 +482,7 @@ function openExportModal() {
 function openHelpModal() {
   closeModal();
   state.modal = 'help';
-  refs.modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop><section class="modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title"><header class="modal-head"><div><div class="eyebrow">HARU STUDIO v0.6 PREVIEW</div><h2 class="modal-title" id="help-modal-title">Your workspace</h2></div><button type="button" class="icon-btn" data-close-modal aria-label="Close">✕</button></header><div class="modal-body"><div class="help-section"><h3>Create & sculpt</h3><p>Add a part or Sculpt Orb in the Model inspector. Select Sculpt and drag on the surface. Use two fingers to look or pinch to zoom, and drag three fingers to pan. Use the movement pad while looking to fly.</p></div><div class="help-section"><h3>Save projects</h3><p>Use Save in the toolbar or Haru's shortcut menu. Your project is saved on this device only. Clearing app data removes it.</p></div><div class="help-section"><h3>Export</h3><p>Export models as glTF or OBJ and check them in Roblox Studio. Studio and Rustudio compatibility has not been verified.</p></div><div class="help-section"><h3>Settings & assistant</h3><p>Choose a theme, control the assistant, and configure experimental local MCP in Settings.</p></div></div><footer class="modal-footer"><button type="button" class="secondary-btn" data-close-modal>Done</button></footer></section></div>`;
+  refs.modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop><section class="modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title"><header class="modal-head"><div><div class="eyebrow">HARU STUDIO v0.7 PREVIEW</div><h2 class="modal-title" id="help-modal-title">Your workspace</h2></div><button type="button" class="icon-btn" data-close-modal aria-label="Close">✕</button></header><div class="modal-body"><div class="help-section"><h3>Create & sculpt</h3><p>Add a part or Sculpt Orb in the Model inspector. Select Sculpt and drag on the surface. Use two fingers to look or pinch to zoom, and drag three fingers to pan. Use the movement pad while looking to fly.</p></div><div class="help-section"><h3>Save projects</h3><p>Use Save in the toolbar or Haru's shortcut menu. Your project is saved on this device only. Clearing app data removes it.</p></div><div class="help-section"><h3>Export</h3><p>Export models as glTF or OBJ and check them in Roblox Studio. Studio and Rustudio compatibility has not been verified.</p></div><div class="help-section"><h3>Settings & assistant</h3><p>Choose a theme, control the assistant, and configure experimental local MCP in Settings.</p></div></div><footer class="modal-footer"><button type="button" class="secondary-btn" data-close-modal>Done</button></footer></section></div>`;
   refs.modalRoot.querySelector('[data-close-modal]')?.focus();
 }
 
@@ -642,7 +641,7 @@ function setupEventListeners() {
   });
 }
 
-// Both transports dispatch only after their respective authorization checks.
+// The native loopback transport authenticates requests before dispatch.
 window.__haruMcpDispatch = (request) => processMcpMessage(request, {
   getCapabilities: () => ({ features: ['modeling', 'sculpt', 'groups', 'lighting preview', 'particle preview'], exports: ['glb', 'gltf', 'obj', 'experimental particle rbxmx', 'particle lua'], limitations: ['No rig or animation editor', 'No image import via MCP', 'No direct Roblox upload', 'Studio imports not verified', 'Save manually'], permissions: { read: getSettings().mcpAllowRead === true, edit: getSettings().mcpAllowEdit === true } }),
   getScene: () => { if (getSettings().mcpAllowRead !== true) throw new Error('Reading the scene is disabled in Haru MCP settings.'); return { name: currentProjectName, objects: viewer.objects.map((object) => ({ id: object.userData.id, name: object.name, kind: object.userData.kind, position: object.position.toArray(), rotation: object.rotation.toArray().slice(0, 3), scale: object.scale.toArray() })), environment: viewer.environment }; },
@@ -758,7 +757,7 @@ function openLibrary(initial = false) {
   overlay.className = 'library-overlay';
   overlay.setAttribute('aria-label', 'Project library');
   overlay.classList.add('project-home');
-  overlay.innerHTML = `<aside class="home-sidebar"><div class="home-brand"><img src="/haru-app-icon.png" alt=""><div><strong>haru<span>studio</span></strong><small>YOUR CREATIVE SPACE</small></div></div><div class="home-nav-label">WORKSPACE</div><button class="home-nav active" data-home="projects">▦ <span>Projects</span></button><button class="home-nav" data-home="settings">⚙ <span>Settings</span></button><div class="home-sidebar-bottom"><div class="home-status"><i></i> Ready to create</div><small>Haru Studio · v0.6 preview</small></div></aside>
+  overlay.innerHTML = `<aside class="home-sidebar"><div class="home-brand"><img src="/haru-app-icon.png" alt=""><div><strong>haru<span>studio</span></strong><small>YOUR CREATIVE SPACE</small></div></div><div class="home-nav-label">WORKSPACE</div><button class="home-nav active" data-home="projects">▦ <span>Projects</span></button><button class="home-nav" data-home="settings">⚙ <span>Settings</span></button><div class="home-sidebar-bottom"><div class="home-status"><i></i> Ready to create</div><small>Haru Studio · v0.7 preview</small></div></aside>
     <div class="home-content"><header class="home-top"><span>YOUR WORKSPACE <b>/</b> PROJECTS</span><div class="home-top-actions"><button class="home-icon" data-home="settings" aria-label="Settings">⚙</button><button class="home-avatar" data-home="assistant" aria-label="Show bunny assistant"><img src="/haru-bunny.png" alt=""></button></div></header><div class="home-body"><div class="home-hero"><div class="hero-copy"><div class="hero-badge"><i></i> YOUR SPACE TO CREATE</div><h1>Make something<br><em>wonderful.</em></h1><p>From the first shape to the final detail.<br>Everything starts with an idea.</p><div class="library-actions"><button class="library-button primary" data-library="new">＋ &nbsp;New project</button><button class="library-button" data-library="close">Open editor ↗</button></div></div><div class="hero-decoration"><div class="hero-orbit orbit-one"></div><div class="hero-orbit orbit-two"></div><div class="hero-sphere"></div><span class="hero-star">✦</span><img src="/haru-bunny.png" alt="Haru bunny mascot"></div></div><div class="projects-heading"><div><div class="overline">YOUR CREATIONS</div><h2>Recent projects <span data-project-count>0</span></h2></div><div class="library-actions"><button class="library-button" data-library="backup">↓ &nbsp;Backup</button><button class="library-button" data-library="restore">↑ &nbsp;Open backup</button><button class="library-button" data-library="save">↥ &nbsp;Save current</button></div><input type="file" data-library="file" accept=".haru,.json,application/json" hidden></div><p class="library-hint home-storage">Stored on this device only. Clearing app data deletes projects.</p><div class="library-grid"></div><div class="home-footer"><span>MADE FOR LITTLE BIG IDEAS ✦</span><span>LOCAL WORKSPACE</span></div></div></div>`;
   document.body.appendChild(overlay);
   const grid = overlay.querySelector('.library-grid');
@@ -847,48 +846,26 @@ function applySettings(settings = getSettings()) {
 }
 function setBunnyVisible(visible) { updateSettings({ bunny: visible }); }
 
-let cloudConnection = null;
-window.__haruStopCloud = () => { if (cloudConnection) { cloudConnection.socket.close(); cloudConnection = null; } };
-document.addEventListener('visibilitychange', () => { if (document.hidden) window.__haruStopCloud(); });
-
 function openSettings() {
   if (document.querySelector('.settings-screen')) return;
   const overlay = document.createElement('section'); overlay.className = 'settings-screen';
-  overlay.innerHTML = `<div class="settings-card"><div class="settings-head"><div><div class="overline">MAKE IT YOURS</div><h1>Settings</h1><p>Customize your creative space.</p></div><button class="home-icon" data-setting="close" aria-label="Close settings">✕</button></div><div class="settings-section"><div><h2>Color theme</h2><p>Choose an accent for your workspace.</p></div><div class="theme-choices"><button data-theme-choice="rose"><i></i>Rose</button><button data-theme-choice="lavender"><i></i>Lavender</button><button data-theme-choice="ocean"><i></i>Ocean</button></div></div><div class="settings-section setting-inline"><div><h2>Haru assistant</h2><p>Show the bunny in your workspace. Tap or hold for shortcuts.</p></div><button class="library-button" data-setting="bunny"></button></div><div class="settings-section mcp-settings"><div><div class="settings-title-row"><h2>MCP connections</h2><span class="coming-soon">EXPERIMENTAL</span></div><p>Allow trusted MCP clients to read or change your project according to the permissions below while the app is open.</p><p>Connect a trusted computer over USB using the Haru MCP bridge and ADB. See docs/MCP-USB.md. Cloud-only agents cannot reach this local address directly.</p></div><label><input type="checkbox" data-mcp-read> Allow MCP to read the current scene (off by default)</label><label><input type="checkbox" data-mcp-edit> Allow MCP to add parts (off by default)</label><p>Cloud relay requires your own trusted HTTPS server. It receives project data and the token. Read docs/MCP-CLOUD.md. This preview does not provide a hosted relay.</p><label>Trusted relay HTTPS origin<input data-cloud-origin placeholder="https://your-relay.example" autocomplete="off"></label><label>Cloud endpoint<input data-cloud-url readonly></label><div class="library-actions"><button class="library-button primary" data-cloud-start>Connect cloud relay</button><button class="library-button" data-cloud-stop>Disconnect cloud</button><button class="library-button" data-cloud-copy>Copy cloud URL</button></div><p data-cloud-status role="status">Cloud relay disconnected.</p><label>Local USB server address<input data-mcp-url readonly></label><label>Access token<input data-mcp-token type="password" readonly autocomplete="off"></label><div class="library-actions"><button class="library-button primary" data-mcp-start>Start server</button><button class="library-button" data-mcp-stop>Stop</button><button class="library-button" data-mcp-show>Show token</button><button class="library-button" data-mcp-copy>Copy token</button><button class="library-button" data-mcp-token-reset>New token</button><button class="library-button" data-mcp-url-reset>New address</button></div><p data-mcp-status role="status">Checking availability…</p></div><div class="settings-section"><h2>Project storage</h2><p>Projects are saved manually on this device. Clearing browser or app data removes them.</p></div></div>`;
+  overlay.innerHTML = `<div class="settings-card"><div class="settings-head"><div><div class="overline">MAKE IT YOURS</div><h1>Settings</h1><p>Customize your creative space.</p></div><button class="home-icon" data-setting="close" aria-label="Close settings">✕</button></div><div class="settings-section"><div><h2>Color theme</h2><p>Choose an accent for your workspace.</p></div><div class="theme-choices"><button data-theme-choice="rose"><i></i>Rose</button><button data-theme-choice="lavender"><i></i>Lavender</button><button data-theme-choice="ocean"><i></i>Ocean</button></div></div><div class="settings-section setting-inline"><div><h2>Haru assistant</h2><p>Show the bunny in your workspace. Tap or hold for shortcuts.</p></div><button class="library-button" data-setting="bunny"></button></div><div class="settings-section mcp-settings"><div><div class="settings-title-row"><h2>AI connection</h2><span class="coming-soon">LOCAL PREVIEW</span></div><p>Connect a compatible client on this device to the local endpoint. Keep Haru open while it is in use.</p><p>This address is local to this device. Cloud AI services, including Arena, cannot connect to it directly. Do not share your token with untrusted clients.</p></div><label>Endpoint<input data-mcp-url readonly></label><div class="library-actions"><button class="library-button" data-mcp-url-copy>Copy endpoint</button><button class="library-button" data-mcp-url-reset>New endpoint</button></div><label>Token<input data-mcp-token type="password" readonly autocomplete="off"></label><div class="library-actions"><button class="library-button" data-mcp-show>Show token</button><button class="library-button" data-mcp-copy>Copy token</button><button class="library-button" data-mcp-token-reset>New token</button></div><label><input type="checkbox" data-mcp-read> Allow reading the scene</label><label><input type="checkbox" data-mcp-edit> Allow adding parts</label><div class="library-actions"><button class="library-button primary" data-mcp-start>Start connection</button><button class="library-button" data-mcp-stop>Stop</button></div><p data-mcp-status role="status">Checking availability…</p></div><div class="settings-section"><h2>Project storage</h2><p>Projects are saved manually on this device. Clearing browser or app data removes them.</p></div></div>`;
   document.body.appendChild(overlay);
   const refresh = () => {
     const settings = getSettings();
     overlay.querySelector('[data-setting="bunny"]').textContent = settings.bunny ? 'Hide assistant' : 'Show assistant';
     overlay.querySelectorAll('[data-theme-choice]').forEach((b) => b.classList.toggle('selected', b.dataset.themeChoice === settings.theme));
   };
-  overlay.querySelector('[data-setting="close"]').onclick = () => overlay.remove();
+  const settingsLifetime = new AbortController();
+  overlay.querySelector('[data-setting="close"]').onclick = () => { settingsLifetime.abort(); overlay.remove(); };
   overlay.querySelector('[data-setting="bunny"]').onclick = () => { setBunnyVisible(!getSettings().bunny); refresh(); };
   overlay.querySelectorAll('[data-theme-choice]').forEach((b) => b.onclick = () => { updateSettings({ theme: b.dataset.themeChoice }); refresh(); });
   const mcpSection = overlay.querySelector('.mcp-settings');
   const statusText = mcpSection.querySelector('[data-mcp-status]');
-  const cloudStatus = mcpSection.querySelector('[data-cloud-status]');
-  const cloudOrigin = mcpSection.querySelector('[data-cloud-origin]');
-  cloudOrigin.value = getSettings().mcpRelayOrigin || '';
   mcpSection.querySelector('[data-mcp-read]').checked = getSettings().mcpAllowRead === true;
   mcpSection.querySelector('[data-mcp-read]').onchange = (event) => updateSettings({ mcpAllowRead: event.target.checked });
   mcpSection.querySelector('[data-mcp-edit]').checked = getSettings().mcpAllowEdit === true;
   mcpSection.querySelector('[data-mcp-edit]').onchange = (event) => updateSettings({ mcpAllowEdit: event.target.checked });
-  if (cloudConnection) { mcpSection.querySelector('[data-cloud-url]').value = cloudConnection.url; cloudStatus.textContent = 'Cloud connection active or connecting.'; }
-  mcpSection.querySelector('[data-cloud-stop]').onclick = () => { cloudConnection?.socket.close(); cloudConnection = null; cloudStatus.textContent = 'Disconnected.'; };
-  mcpSection.querySelector('[data-cloud-copy]').onclick = async () => { try { const url = mcpSection.querySelector('[data-cloud-url]').value; if (!url) throw new Error(); await navigator.clipboard.writeText(url); cloudStatus.textContent = 'URL copied. Send the token separately and privately.'; } catch { cloudStatus.textContent = 'Could not copy the URL.'; } };
-  mcpSection.querySelector('[data-cloud-start]').onclick = async () => {
-    try {
-      const origin = relayOrigin(cloudOrigin.value);
-      if (!confirm(`Connect to ${origin}? The relay operator can access your MCP token and project requests. Only use a relay you trust.`)) return;
-      if (cloudConnection) { cloudConnection.socket.close(); cloudConnection = null; }
-      const { token } = await HaruMcp.getStatus();
-      if (!token) throw new Error('Token unavailable; reset it first.');
-      updateSettings({ mcpRelayOrigin: origin });
-      cloudConnection = await connectCloudRelay(origin, token, window.__haruMcpDispatch, (message) => { cloudStatus.textContent = message; });
-      mcpSection.querySelector('[data-cloud-url]').value = cloudConnection.url;
-      cloudStatus.textContent = 'Connecting…';
-    } catch (error) { cloudStatus.textContent = error.message; }
-  };
   const updateMcp = (status) => {
     mcpSection.querySelector('[data-mcp-url]').value = status.url;
     mcpSection.querySelector('[data-mcp-token]').value = status.token;
@@ -900,18 +877,23 @@ function openSettings() {
     mcpSection.querySelectorAll('button').forEach((button) => { button.disabled = true; });
   } else {
     HaruMcp.getStatus().then(updateMcp).catch(reportMcp);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && overlay.isConnected) HaruMcp.getStatus().then(updateMcp).catch(reportMcp); }, { signal: settingsLifetime.signal });
     mcpSection.querySelector('[data-mcp-start]').onclick = async () => {
-      if (!confirm('Start a local MCP server? Anyone with your token and access to this device connection can read the project and add parts.')) return;
+      if (!confirm('Start the local AI connection? Trusted clients with the token can use the permissions you enabled.')) return;
       try { updateMcp(await HaruMcp.start()); } catch (error) { reportMcp(error); }
     };
     mcpSection.querySelector('[data-mcp-stop]').onclick = async () => { try { updateMcp(await HaruMcp.stop()); } catch (error) { reportMcp(error); } };
     mcpSection.querySelector('[data-mcp-token-reset]').onclick = async () => {
       if (!confirm('Generate a new token? Existing clients will stop working.')) return;
-      try { cloudConnection?.socket.close(); cloudConnection = null; mcpSection.querySelector('[data-cloud-url]').value = ''; updateMcp(await HaruMcp.rotateToken()); } catch (error) { reportMcp(error); }
+      try { updateMcp(await HaruMcp.rotateToken()); } catch (error) { reportMcp(error); }
     };
     mcpSection.querySelector('[data-mcp-url-reset]').onclick = async () => {
       if (!confirm('Generate a new local address? Existing clients will need to reconnect.')) return;
       try { updateMcp(await HaruMcp.rotateAddress()); } catch (error) { reportMcp(error); }
+    };
+    mcpSection.querySelector('[data-mcp-url-copy]').onclick = async () => {
+      try { await navigator.clipboard.writeText(mcpSection.querySelector('[data-mcp-url]').value); statusText.textContent = 'Endpoint copied. This address is local to this device.'; }
+      catch { statusText.textContent = 'Could not copy. Copy the endpoint manually.'; }
     };
     mcpSection.querySelector('[data-mcp-show]').onclick = (event) => {
       const field = mcpSection.querySelector('[data-mcp-token]');

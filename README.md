@@ -1,20 +1,16 @@
-# Haru Studio v0.6 Preview
+# Haru Studio v0.7 Preview
 
-An experimental Android 3D modeling and sculpting workspace. This is a debug preview, not a production release. Rig, avatar and animation tools have been removed. Existing project files retain legacy clip data, but it cannot be edited or exported here.
+An experimental Android 3D modeling and sculpting workspace. Rig, avatar and animation tools have been removed. Existing project files retain legacy clip data, but it cannot be edited or exported here.
 
 ## Download
 
-[Haru Studio v0.6 Preview](https://github.com/HaruZaki-Natari/HaruStudio-v0.1/releases/tag/v0.6-preview) — APK, USB MCP bridge and connection instructions.
+[Haru Studio v0.7 Preview](https://github.com/HaruZaki-Natari/HaruStudio-v0.1/releases/tag/v0.7-preview). The APK is debug-signed. **Back up `.haru` projects before changing builds**: a different signing key may prevent an update, and uninstalling or clearing app data can delete projects. Neither installation nor touch behavior has been verified on a physical device in this environment.
 
-The APK is debug-signed. A different signing key may prevent installation over an earlier build. **Back up your `.haru` projects before changing builds. Uninstalling or clearing app data may delete them.** Neither installation nor touch behavior has been verified on a physical device in this environment.
+## Local AI connection
 
-## Experimental MCP
+Settings → AI connection displays a local endpoint and an access token with separate copy and reset controls. The endpoint is on Android loopback only, so a compatible client must be able to reach that device's loopback. **Cloud AI services including Arena cannot connect directly to this local address.** It is not a public URL. The feature does not provide a cloud relay or hosted service. The server is opt-in, stops when the app leaves the foreground, and keeps its address and token until explicitly reset. Scene reading and part creation are separately opt-in; clients can discover capabilities and part types. Edits require manual saving. Keep the token private.
 
-This preview includes a self-hosted cloud relay option and `get_capabilities`. There is **no hosted relay**, OAuth, image upload or direct Roblox publishing. Only trusted single-operator testing is intended; see [cloud relay documentation](docs/MCP-CLOUD.md) for requirements and risks. MCP scene reading and editing are off by default. End-to-end Android and third-party-client tests remain outstanding.
-
-## MCP via USB
-
-A trusted local MCP client on a computer can use the included Node.js stdio bridge and ADB USB port forwarding to communicate with Haru's foreground-only, authenticated Android loopback server. It exposes `get_scene`, `list_parts` and `add_part`; changes must be saved manually. Follow [MCP-USB.md](docs/MCP-USB.md) carefully. The bridge and server have automated tests, but **have not been tested together on a physical Android device or against third-party MCP clients**. Cloud-only agents cannot connect directly. Never expose the HTTP endpoint publicly, and keep the token and client configuration private.
+The protocol and application have automated tests, but this endpoint has not been tested on a physical Android device or with a third-party AI client. Image input and direct Roblox uploading are not available.
 
 ## Workspace and limitations
 
