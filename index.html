@@ -2,10 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/haru-app-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0c0d12" />
-    <meta name="description" content="Haru Studio v0.2 — Mobile 3D sculpting and animation" />
-    <title>Haru Studio v0.2</title>
+    <meta name="description" content="Haru Studio v0.3 — Mobile 3D sculpting and animation" />
+    <title>Haru Studio v0.3</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -38,15 +39,16 @@
     </svg>
 
     <main id="app" data-mode="object">
+      <div class="workspace-caption"><span class="workspace-status"></span> CREATIVE WORKSPACE <span> / </span> EDITOR</div>
       <div id="viewport-host" class="viewport-host"></div>
       <div class="viewport-vignette" aria-hidden="true"></div>
 
       <header class="topbar">
-        <div class="brand" aria-label="Haru Studio v0.2">
+        <div class="brand" aria-label="Haru Studio v0.3">
           <span class="brand-dot"></span>
           <span class="brand-word">HARU</span>
           <span class="brand-sub">STUDIO</span>
-          <span class="brand-version">v0.2</span>
+          <span class="brand-version">v0.3</span>
         </div>
 
         <button type="button" class="project-chip" id="projects-btn" title="Projects">
@@ -61,12 +63,14 @@
           <button type="button" class="mode-btn" data-mode="sculpt" aria-pressed="false">
             <svg class="icon"><use href="#i-brush"></use></svg><span>Sculpt</span>
           </button>
-          <button type="button" class="mode-btn" data-mode="animate" aria-pressed="false">
-            <svg class="icon"><use href="#i-play"></use></svg><span>Animate</span>
+          <button type="button" class="mode-btn" id="rig-tools-btn">
+            <svg class="icon"><use href="#i-bone"></use></svg><span>Rig tools</span>
           </button>
         </nav>
 
         <div class="top-actions">
+          <button type="button" class="icon-btn" id="quick-save-btn" title="Save project" aria-label="Save project"><svg class="icon"><use href="#i-save"></use></svg></button>
+          <button type="button" class="icon-btn" id="settings-btn" title="Settings" aria-label="Settings"><svg class="icon"><use href="#i-sliders"></use></svg></button>
           <button type="button" class="icon-btn mobile-projects" id="mobile-projects-btn" title="Projects and save" aria-label="Projects and save"><svg class="icon"><use href="#i-save"></use></svg></button>
           <button type="button" class="icon-btn" id="avatar-btn" title="Roblox avatar tools" aria-label="Roblox avatar tools"><svg class="icon"><use href="#i-bone"></use></svg></button>
           <button type="button" class="icon-btn" id="vfx-btn" title="Particle creator" aria-label="Particle creator"><svg class="icon"><use href="#i-spark"></use></svg></button>
@@ -145,16 +149,9 @@
         </div>
 
         <section class="panel-section" id="panel-object">
-          <div class="section-label">Add object</div>
-          <div class="add-grid" id="add-grid">
-            <button type="button" class="add-btn" data-add="sculptOrb"><span class="add-orb"></span><span>Sculpt Orb</span></button>
-            <button type="button" class="add-btn" data-add="sphere"><span class="add-orb pink"></span><span>Sphere</span></button>
-            <button type="button" class="add-btn" data-add="box"><span class="add-box"></span><span>Box</span></button>
-            <button type="button" class="add-btn" data-add="cylinder"><span class="add-cyl"></span><span>Cylinder</span></button>
-            <button type="button" class="add-btn" data-add="cone"><span class="add-cone"></span><span>Cone</span></button>
-            <button type="button" class="add-btn" data-add="torus"><span class="add-torus"></span><span>Torus</span></button>
-            <button type="button" class="add-btn" data-add="plane"><span class="add-plane"></span><span>Plane</span></button>
-          </div>
+          <div class="section-label">SHAPE LIBRARY</div>
+          <p class="shape-library-hint">Choose a base and sculpt it in Sculpt mode.</p>
+          <div class="add-grid" id="add-grid"></div>
 
           <div class="empty-state" id="object-empty">
             <svg class="icon"><use href="#i-cube"></use></svg>
@@ -258,10 +255,13 @@
 
       <button type="button" class="inspector-scrim" id="inspector-scrim" aria-label="Close inspector" hidden></button>
 
+      <div class="movement-pad" id="movement-pad" role="application" aria-label="Camera movement pad; drag to move" title="Drag to move the camera">
+        <span class="movement-pad-label">MOVE</span><span class="movement-thumb"></span>
+      </div>
       <section class="bottomdock" id="dock-object">
         <div class="dock-main">
-          <div class="dock-title"><span class="live-dot"></span><span id="obj-dock-title">Sculpt Orb</span></div>
-          <div class="dock-hint">Drag to orbit · pinch to zoom · tap to select</div>
+          <div class="dock-title"><span class="live-dot"></span><span id="obj-dock-title">Empty workspace</span></div>
+          <div class="dock-hint">Drag to look · pinch to zoom · use pad to move</div>
         </div>
         <div class="dock-stats" id="obj-dock-stats">0 tris · 0 verts</div>
       </section>

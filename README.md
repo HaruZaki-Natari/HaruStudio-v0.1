@@ -1,23 +1,19 @@
-# Haru Studio v0.2 Preview
+# Haru Studio v0.3 Preview
 
-A mobile-first 3D sculpting and animation prototype for creators who work with Roblox. This is a **preview**, not a finished Roblox Studio replacement. The application runs in a browser or an Android Capacitor wrapper.
+Haru Studio is a mobile-first 3D creation prototype. The v0.3 workspace refresh is a **prerelease for testing, not a finished product** and has not been verified on a physical device or in Roblox Studio / Rustudio.
 
-## Features
+## Workspace
 
-- Create, transform, sculpt and export basic 3D models as embedded glTF or OBJ/MTL.
-- Pose R6 and R15 *approximate preview rigs*, create keyframes and export animation data as Roblox XML.
-- Save and reopen up to 12 projects locally, including sculpted geometry and clips. Saving is manual. Storage is limited by the device; clearing browser or app data deletes the projects. There is no cloud backup.
-- Hide Android system bars in immersive mode. Swipe from the screen edge to show them temporarily; availability varies by device.
-- Generate a Roblox Studio Command Bar script that creates an R6/R15 avatar from a username or user ID using Roblox services. The avatar is created **in Roblox Studio**, not in Haru Studio or Rustudio. Roblox services and asset permissions apply.
-- Generate a basic ParticleEmitter Command Bar script with color, rate, size, speed, lifetime and optional Roblox texture ID. This is not a live VFX editor.
+- A redesigned project home, local project slots, quick-save, and an editor with separate sculpt and part creation groups.
+- Three accent themes and a hideable animated bunny assistant with save, frame, sculpt and rig-tool shortcuts. Tap or hold the mascot to open its menu. Re-enable it in Settings.
+- Android immersive mode and a new bunny launcher icon.
+- Existing 3D primitive, sculpt, transform, and model export functionality remains available. New projects open with a viewport reference grid; this grid is not an exported Roblox Baseplate. The shape library contains 25 editable meshes and a movement pad for simultaneous navigation and looking. The old approximate rig editor is no longer exposed in the workspace; saved legacy clips remain in project data and their experimental export is retained.
 
-## Roblox interoperability
+## Roblox rig tools and limitations
 
-Roblox Studio documents support for glTF, GLB, FBX and OBJ model import. Haru exports glTF and OBJ, not FBX or GLB. Validate geometry, scale, materials and warnings in Studio. OBJ materials may not transfer as expected. The existing R6/R15 animation `.rbxmx` export is experimental: the correct workflow and poses must be verified in the target Studio version. The two generated `.lua` files are **scripts**, not directly importable 3D assets: open the file and paste its contents into the Roblox Studio Command Bar. Select a BasePart or Attachment first for particles.
+The rig tool generates a Lua script for the **Roblox Studio Command Bar**, using Roblox services to create an R6/R15 base rig or request a player's avatar by username or ID. This does **not** place the rig inside Haru Studio or Rustudio. It needs Studio, a network connection and appropriate asset access. Models can be exported in GLB, glTF and OBJ formats. Scripts and exported assets have not been tested end-to-end in Roblox Studio or Rustudio; compatibility is not guaranteed.
 
-**Neither the exported files nor the scripts have been end-to-end tested in Roblox Studio or the third-party Rustudio app in this environment.** Support in Rustudio is not established. Roblox asset permissions, moderation, API availability and importer requirements may affect results. See [Roblox's importer documentation](https://create.roblox.com/docs/studio/importer).
-
-The rig preview is not an authentic Roblox avatar, avatar loading inside Haru is not implemented, and there is no FBX exporter, complete VFX editor, UV editor, texture painting, cloud sync, or parity with paid animation plugins. Some older UI messages remain in Thai. Project data should be backed up separately before clearing app storage.
+MCP settings are a placeholder only: there is no MCP client or connection. There is no complete replacement animation editor, in-app Roblox avatar import, or comprehensive VFX editor in this build. Some old interface text may remain in Thai. Project saves are local and manual; clearing app/browser data removes them. System storage limits apply. Use Backup in Projects to share a .haru file and Open backup to restore it (32 MB maximum).
 
 ## Development
 
@@ -31,4 +27,8 @@ npm run build
 npx cap sync android
 ```
 
-To build the Android debug APK, install the Android SDK and Java 21 and run `cd android && ./gradlew assembleDebug`. The APK is a test build, not a Play Store release. Do not install debug APKs over production applications without understanding signing and data implications.
+Build an Android debug APK with Java 21 and the Android SDK: `cd android && ./gradlew assembleDebug`. Debug builds are for testing only.
+
+## Android upgrade notice
+
+The APK is a debug build, not a production-signed release. Builds may have different signing keys and Android may refuse to install over a previous version. Uninstalling the app can delete all local projects; export `.haru` backups to a safe location first. The APK has not been tested on a physical device.

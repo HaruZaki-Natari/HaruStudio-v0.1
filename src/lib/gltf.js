@@ -91,7 +91,19 @@ export function buildGltf(objects, options = {}) {
 
     let normalAccessor = null;
     if (object.normals?.length === object.positions.length) {
-      const normalData = pushFloat32(binary, object.normals);
+      const normalized = new Float32Array(object.normals.length);
+      for (let i = 0; i < object.normals.length; i += 3) {
+        const length = Math.hypot(object.normals[i], object.normals[i + 1], object.normals[i + 2]);
+        if (length > 1e-12 && Number.isFinite(length)) {
+          normalized[i] = object.normals[i] / length;
+          normalized[i + 1] = object.normals[i + 1] / length;
+          normalized[i + 2] = object.normals[i + 2] / length;
+        } else {
+          // Some generated primitives include unused or degenerate vertices with zero normals.
+          normalized[i + 1] = 1;
+        }
+      }
+      const normalData = pushFloat32(binary, normalized);
       const normalView = bufferViews.length;
       bufferViews.push({ buffer: 0, byteOffset: normalData.offset, byteLength: normalData.length, target: 34962 });
       normalAccessor = accessors.length;
@@ -154,4 +166,27 @@ export function buildGltf(objects, options = {}) {
     ],
   };
   return JSON.stringify(document, null, 2);
+}
+
+/** Package the same embedded geometry into a binary glTF 2.0 (GLB) container. */
+export function buildGlb(objects, options = {}) {
+  const document = JSON.parse(buildGltf(objects, options));
+  const uri = document.buffers[0].uri;
+  const prefix = 'data:application/octet-stream;base64,';
+  if (!uri.startsWith(prefix)) throw new Error('Unexpected glTF buffer');
+  const decoded = atob(uri.slice(prefix.length));
+  const binary = Uint8Array.from(decoded, (character) => character.charCodeAt(0));
+  delete document.buffers[0].uri;
+  const json = new TextEncoder().encode(JSON.stringify(document));
+  const jsonLength = (json.length + 3) & ~3;
+  const binaryLength = (binary.length + 3) & ~3;
+  const result = new Uint8Array(12 + 8 + jsonLength + 8 + binaryLength);
+  const view = new DataView(result.buffer);
+  view.setUint32(0, 0x46546c67, true); view.setUint32(4, 2, true); view.setUint32(8, result.length, true);
+  view.setUint32(12, jsonLength, true); view.setUint32(16, 0x4e4f534a, true);
+  result.fill(0x20, 20, 20 + jsonLength); result.set(json, 20);
+  const binOffset = 20 + jsonLength;
+  view.setUint32(binOffset, binaryLength, true); view.setUint32(binOffset + 4, 0x004e4942, true);
+  result.set(binary, binOffset + 8);
+  return result;
 }

@@ -11,3 +11,9 @@ test('rejects invalid input', () => {
   assert.throws(() => buildAvatarCommand('x"; print(1)', 'R15'));
   assert.throws(() => buildAvatarCommand('Example', 'invalid'));
 });
+
+test('empty username generates a base rig command', () => {
+  const script = buildAvatarCommand('', 'R6');
+  assert.match(script, /Instance\.new\("HumanoidDescription"\)/);
+  assert.match(script, /Enum.HumanoidRigType.R6/);
+});

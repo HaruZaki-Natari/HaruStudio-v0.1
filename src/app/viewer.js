@@ -1,54 +1,9 @@
 import * as THREE from 'three';
 import { applyBrushInPlace } from '../lib/sculpt.js';
 import { RigView } from './rig-view.js';
+import { PRIMITIVES } from '../lib/primitives.js';
 
 const ACCENT = 0xff7aa8;
-
-const PRIMITIVES = {
-  sculptOrb: {
-    label: 'Sculpt Orb',
-    color: '#d8a39a',
-    y: 1.28,
-    build: () => new THREE.SphereGeometry(1.26, 64, 48),
-  },
-  sphere: {
-    label: 'Sphere',
-    color: '#ef92ab',
-    y: 0.9,
-    build: () => new THREE.SphereGeometry(0.9, 40, 28),
-  },
-  box: {
-    label: 'Box',
-    color: '#7c9ee8',
-    y: 0.75,
-    build: () => new THREE.BoxGeometry(1.5, 1.5, 1.5, 1, 1, 1),
-  },
-  cylinder: {
-    label: 'Cylinder',
-    color: '#72d7be',
-    y: 0.8,
-    build: () => new THREE.CylinderGeometry(0.68, 0.68, 1.6, 32, 1),
-  },
-  cone: {
-    label: 'Cone',
-    color: '#e9b875',
-    y: 0.8,
-    build: () => new THREE.ConeGeometry(0.78, 1.6, 32, 1),
-  },
-  torus: {
-    label: 'Torus',
-    color: '#a792e8',
-    y: 0.86,
-    build: () => new THREE.TorusGeometry(0.68, 0.25, 20, 56),
-  },
-  plane: {
-    label: 'Plane',
-    color: '#596071',
-    y: 0.012,
-    build: () => new THREE.PlaneGeometry(4, 4, 8, 8),
-    rotationX: -Math.PI / 2,
-  },
-};
 
 export const PRIMITIVE_LABELS = Object.fromEntries(
   Object.entries(PRIMITIVES).map(([key, value]) => [key, value.label]),
@@ -64,6 +19,7 @@ export class Viewer {
     this.objectCounter = 0;
     this.pointers = new Map();
     this.gesture = null;
+    this.moveInput = { x: 0, y: 0 };
     this.stroke = null;
     this.history = [];
     this.redoHistory = [];
@@ -152,13 +108,6 @@ export class Viewer {
     grid.material.opacity = 0.58;
     this.scene.add(grid);
 
-    const disc = new THREE.Mesh(
-      new THREE.CircleGeometry(3.2, 64),
-      new THREE.MeshBasicMaterial({ color: 0x12141c, transparent: true, opacity: 0.55 }),
-    );
-    disc.rotation.x = -Math.PI / 2;
-    disc.position.y = 0.003;
-    this.scene.add(disc);
   }
 
   setupSelection() {
@@ -219,6 +168,7 @@ export class Viewer {
   animate() {
     this.frameHandle = requestAnimationFrame(() => this.animate());
     const dt = Math.min(0.05, this.clock.getDelta());
+    this.updateMovement(dt);
     this.callbacks.onFrame?.(dt);
     this.renderer.render(this.scene, this.camera);
   }
@@ -278,6 +228,22 @@ export class Viewer {
       this.frameSelected();
     }
     this.callbacks.onSelectionChange?.(this.getSelectionInfo());
+  }
+
+  setMoveInput(x, y) {
+    this.moveInput.x = THREE.MathUtils.clamp(Number.isFinite(x) ? x : 0, -1, 1);
+    this.moveInput.y = THREE.MathUtils.clamp(Number.isFinite(y) ? y : 0, -1, 1);
+  }
+
+  updateMovement(dt) {
+    const { x, y } = this.moveInput;
+    if (!x && !y) return;
+    // Horizontal movement follows the current yaw, even while another finger orbits.
+    const speed = Math.max(2, Math.min(12, this.orbit.distance * 0.9)) * Math.min(0.05, Math.max(0, dt));
+    const right = new THREE.Vector3(Math.cos(this.orbit.yaw), 0, -Math.sin(this.orbit.yaw));
+    const forward = new THREE.Vector3(-Math.sin(this.orbit.yaw), 0, -Math.cos(this.orbit.yaw));
+    this.orbit.target.addScaledVector(right, x * speed).addScaledVector(forward, -y * speed);
+    this.updateCamera();
   }
 
   setBrush(settings) {
@@ -745,7 +711,7 @@ export class Viewer {
         type: 'orbit',
         x: event.clientX,
         y: event.clientY,
-        moved: false,
+        moved: false, startX: event.clientX, startY: event.clientY,
         button: event.button,
       };
       return;
@@ -825,7 +791,7 @@ export class Viewer {
     if (this.gesture?.type === 'orbit') {
       const dx = event.clientX - this.gesture.x;
       const dy = event.clientY - this.gesture.y;
-      if (Math.abs(dx) + Math.abs(dy) > 3) this.gesture.moved = true;
+      if (Math.hypot(event.clientX - this.gesture.startX, event.clientY - this.gesture.startY) > 5) this.gesture.moved = true;
       this.gesture.x = event.clientX;
       this.gesture.y = event.clientY;
       this.orbit.yaw -= dx * 0.006;
@@ -836,9 +802,9 @@ export class Viewer {
 
   onPointerUp(event) {
     if (this.gesture?.type === 'stroke') this.endStroke();
-    const shouldPick = this.gesture?.type === 'orbit' && !this.gesture.moved && this.gesture.button === 0;
+    const shouldPick = event.type !== 'pointercancel' && this.gesture?.type === 'orbit' && !this.gesture.moved && this.gesture.button === 0;
     this.pointers.delete(event.pointerId);
-    this.renderer.domElement.releasePointerCapture?.(event.pointerId);
+    if (this.renderer.domElement.hasPointerCapture?.(event.pointerId)) this.renderer.domElement.releasePointerCapture(event.pointerId);
 
     if (shouldPick) {
       if (this.mode === 'animate') {
@@ -850,8 +816,16 @@ export class Viewer {
       }
     }
 
-    if (this.pointers.size < 2 && this.gesture?.type === 'multi') {
-      this.gesture = null;
+    if (this.pointers.size >= 2 && this.gesture?.type === 'multi') {
+      // Rebase if one of three or more fingers lifts, avoiding a camera jump.
+      const [a, b] = [...this.pointers.values()];
+      this.gesture.center.set((a.x + b.x) / 2, (a.y + b.y) / 2);
+      this.gesture.distance = Math.hypot(a.x - b.x, a.y - b.y);
+    }
+    if (this.pointers.size === 1 && this.gesture?.type === 'multi') {
+      // Continue orbiting from the remaining finger without a jump or an accidental tap.
+      const point = [...this.pointers.values()][0];
+      this.gesture = { type: 'orbit', x: point.x, y: point.y, startX: point.x, startY: point.y, moved: true, button: 0 };
     }
     if (this.pointers.size === 0) {
       this.gesture = null;
