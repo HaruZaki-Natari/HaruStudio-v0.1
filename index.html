@@ -5,8 +5,8 @@
     <link rel="icon" type="image/png" href="/haru-app-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0c0d12" />
-    <meta name="description" content="Haru Studio v0.3 — Mobile 3D sculpting and animation" />
-    <title>Haru Studio v0.3</title>
+    <meta name="description" content="Haru Studio v0.4 — Mobile 3D sculpting and animation" />
+    <title>Haru Studio v0.4</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -44,15 +44,15 @@
       <div class="viewport-vignette" aria-hidden="true"></div>
 
       <header class="topbar">
-        <div class="brand" aria-label="Haru Studio v0.3">
+        <div class="brand" aria-label="Haru Studio v0.4">
           <span class="brand-dot"></span>
           <span class="brand-word">HARU</span>
           <span class="brand-sub">STUDIO</span>
-          <span class="brand-version">v0.3</span>
+          <span class="brand-version">v0.4</span>
         </div>
 
         <button type="button" class="project-chip" id="projects-btn" title="Projects">
-          <span class="saved-dot"></span>
+          <span aria-hidden="true">‹ Projects /</span>
           <span id="project-name">Untitled Project</span>
         </button>
 
@@ -199,6 +199,8 @@
 
           <div class="divider"></div>
           <div class="section-head"><div class="section-label">Scene</div><span class="count-chip" id="scene-count">0</span></div>
+          <div class="group-actions"><button class="secondary-btn" type="button" id="group-selected">Group checked</button><button class="secondary-btn" type="button" id="ungroup-selected">Ungroup</button><button class="secondary-btn" type="button" id="group-smaller" title="Scale selected group down">Group −</button><button class="secondary-btn" type="button" id="group-larger" title="Scale selected group up">Group +</button></div>
+          <p class="group-hint">Check ungrouped parts to group. Select a group to move or rotate it; Group + / − scales uniformly.</p>
           <div class="outliner" id="outliner"></div>
         </section>
 

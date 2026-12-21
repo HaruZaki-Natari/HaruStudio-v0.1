@@ -2097,3 +2097,11 @@ input[type='range']::-moz-range-thumb {
 .mcp-settings label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #d3c2d4; }
 .mcp-settings input { width: 100%; padding: 10px; color: white; background: #211b2a; border: 1px solid #66536a; border-radius: 10px; }
 .mcp-settings button:disabled { opacity: .45; }
+.group-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.group-actions button { padding: 7px 9px; font-size: 11px; }
+.group-hint { font-size: 11px; line-height: 1.4; color: var(--muted); }
+.outliner-check-row { display: flex; align-items: center; gap: 4px; }
+.outliner-check-row input { flex: 0 0 auto; accent-color: var(--accent); }
+.outliner-check-row .outliner-row { flex: 1; min-width: 0; }
+.group-child { opacity: .8; }
+.group-row { font-weight: 700; color: #edc8ec; }

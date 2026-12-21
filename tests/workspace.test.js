@@ -83,7 +83,7 @@ test('particle effect validates, previews, persists and can be removed', () => {
     updateSelectionBox() {},
   });
   const mesh = viewer.addPrimitive('box');
-  const effect = { rate: 30, lifetime: 2, speed: 5, size: 1, color: '#ff80aa', texture: '' };
+  const effect = { rate: 30, lifetime: 2, speed: 5, size: 1, transparency: 0, spread: 0, accelerationY: 0, color: '#ff80aa', texture: '' };
   viewer.setParticleEffect(mesh, effect);
   assert.ok(mesh.userData.particlePreview);
   viewer.updateParticlePreviews(.1);
@@ -135,4 +135,56 @@ test('transform handles attach in object mode and edits undo and redo', () => {
   viewer.redo(); assert.equal(mesh.position.x, 3);
   viewer.setTransformMode('select');
   assert.equal(viewer.transformControls.object, undefined);
+});
+
+test('groups preserve individual geometry, transform together, save, reload and ungroup', () => {
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    orbit: { target: new THREE.Vector3() }, objects: [], groups: [], objectCounter: 0,
+    modelRoot: new THREE.Group(), scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(),
+    mode: 'object', history: [], redoHistory: [], historyLimit: 24, callbacks: {},
+    updateSelectionBox() {}, getStats() { return {}; },
+  });
+  viewer.setupTransformControls();
+  const a = viewer.addPrimitive('box'); const b = viewer.addPrimitive('sphere');
+  a.position.set(1, 0, 0); b.position.set(0, 0, 2);
+  const group = viewer.createGroup([a.userData.id, b.userData.id]);
+  group.position.set(3, 2, 1); group.rotation.y = Math.PI / 2;
+  viewer.modelRoot.updateMatrixWorld(true);
+  const before = viewer.objects.map((mesh) => mesh.getWorldPosition(new THREE.Vector3()));
+  const objects = viewer.serializeProject(), groups = viewer.serializeGroups();
+  assert.equal(groups.length, 1);
+  assert.equal(objects[0].groupId, groups[0].id);
+  viewer.restoreProject(objects, groups);
+  viewer.modelRoot.updateMatrixWorld(true);
+  viewer.objects.forEach((mesh, i) => assert.ok(mesh.getWorldPosition(new THREE.Vector3()).distanceTo(before[i]) < 1e-8));
+  viewer.selectGroup(groups[0].id);
+  assert.throws(() => viewer.setTransformMode('scale'));
+  viewer.scaleSelectedGroup(1.1);
+  assert.ok(Math.abs(viewer.selectedGroup.scale.x - 1.1) < 1e-9);
+  viewer.undo();
+  viewer.ungroupSelected();
+  viewer.modelRoot.updateMatrixWorld(true);
+  assert.equal(viewer.groups.length, 0);
+  viewer.objects.forEach((mesh, i) => assert.ok(mesh.getWorldPosition(new THREE.Vector3()).distanceTo(before[i]) < 1e-8));
+});
+
+test('three-finger pan rebases safely when a finger is lifted', () => {
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    pointers: new Map(), gesture: null, mode: 'object', ring: { visible: false },
+    orbit: { yaw: 0, pitch: 0, target: new THREE.Vector3(), distance: 5 },
+    camera: new THREE.PerspectiveCamera(),
+    renderer: { domElement: { setPointerCapture() {}, hasPointerCapture() { return false; } } },
+    callbacks: {},
+  });
+  const evt = (id, x, y) => ({ type: 'pointerdown', pointerId: id, pointerType: 'touch', button: 0, clientX: x, clientY: y });
+  viewer.updateCamera();
+  viewer.onPointerDown(evt(1, 10, 10)); viewer.onPointerDown(evt(2, 30, 10)); viewer.onPointerDown(evt(3, 20, 30));
+  assert.equal(viewer.gesture.type, 'three-pan');
+  viewer.onPointerMove(evt(1, 40, 10));
+  assert.ok(viewer.orbit.target.x < 0);
+  viewer.onPointerUp({ ...evt(3, 20, 30), type: 'pointerup' });
+  assert.equal(viewer.gesture.type, 'multi');
+  viewer.onPointerUp({ ...evt(2, 30, 10), type: 'pointercancel' });
+  assert.equal(viewer.gesture.type, 'orbit');
+  assert.equal(viewer.gesture.moved, true);
 });

@@ -12,3 +12,15 @@ test('rejects malformed geometry, vectors, clips and unsupported versions', () =
   assert.throws(() => parseProjectFile(JSON.stringify({...project, objects:[{...object, position:[null,0,0]}]})));
   assert.throws(() => parseProjectFile(JSON.stringify({...project, clips:[['R6',{rig:'R15',keyframes:[]}]]})));
 });
+test('rejects invalid group references before replacing a project', () => {
+  assert.throws(() => parseProjectFile(JSON.stringify({ ...project, objects: [{ ...object, groupId: 'missing' }] })));
+  assert.throws(() => parseProjectFile(JSON.stringify({ ...project, groups: [{ id: 'g', name: 'Group', position: [0,0,0], rotation: [0,0,0], scale: [2,1,1] }] })));
+});
+test('dirty detection ignores generated geometry IDs and timestamps but detects edits', async () => {
+  const { projectContentFingerprint } = await import('../src/lib/project-file.js');
+  const first = { ...project, updated: 'old', objects: [{ ...object, geometry: { ...object.geometry, uuid: 'a' } }] };
+  const second = { ...first, updated: 'new', objects: [{ ...first.objects[0], geometry: { ...first.objects[0].geometry, uuid: 'b' } }] };
+  assert.equal(projectContentFingerprint(first), projectContentFingerprint(second));
+  second.objects[0].position = [1, 0, 0];
+  assert.notEqual(projectContentFingerprint(first), projectContentFingerprint(second));
+});

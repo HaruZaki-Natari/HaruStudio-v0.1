@@ -3,7 +3,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { applyBrushInPlace } from '../lib/sculpt.js';
 import { RigView } from './rig-view.js';
 import { PRIMITIVES } from '../lib/primitives.js';
-import { buildParticleCommand } from '../lib/vfx.js';
+import { buildParticleCommand, normalizeParticleEffect } from '../lib/vfx.js';
 import { validateEnvironment } from '../lib/environment.js';
 
 const ACCENT = 0xff7aa8;
@@ -18,6 +18,8 @@ export class Viewer {
     this.callbacks = callbacks;
     this.mode = 'object';
     this.objects = [];
+    this.groups = [];
+    this.selectedGroup = null;
     this.selected = null;
     this.objectCounter = 0;
     this.pointers = new Map();
@@ -195,7 +197,7 @@ export class Viewer {
     this.transformPointer = null;
     this.scene.add(this.transformControls.getHelper());
     this.transformControls.addEventListener('mouseDown', () => {
-      this.transformBefore = this.captureTransform(this.selected);
+      this.transformBefore = this.captureTransform(this.selectedGroup || this.selected);
     });
     this.transformControls.addEventListener('objectChange', () => {
       this.updateSelectionBox();
@@ -204,10 +206,11 @@ export class Viewer {
     this.transformControls.addEventListener('mouseUp', () => {
       const before = this.transformBefore;
       this.transformBefore = null;
-      if (!before || !this.selected) return;
-      const after = this.captureTransform(this.selected);
+      const target = this.selectedGroup || this.selected;
+      if (!before || !target) return;
+      const after = this.captureTransform(target);
       if (JSON.stringify(before) !== JSON.stringify(after)) {
-        this.history.push({ kind: 'transform', mesh: this.selected, before, after });
+        this.history.push({ kind: 'transform', mesh: target, before, after });
         if (this.history.length > this.historyLimit) this.history.shift();
         this.redoHistory = [];
         this.callbacks.onHistoryChange?.(this.canUndo(), this.canRedo());
@@ -230,15 +233,17 @@ export class Viewer {
 
   setTransformMode(mode) {
     if (!['select', 'translate', 'rotate', 'scale'].includes(mode)) throw new Error('Invalid transform mode');
+    if (mode === 'scale' && this.selectedGroup) throw new Error('Ungroup before scaling individual parts');
     this.transformMode = mode;
     this.syncTransformControls();
   }
 
   syncTransformControls() {
     if (!this.transformControls) return;
-    if (this.mode === 'object' && this.selected && this.transformMode !== 'select') {
+    const target = this.selectedGroup || this.selected;
+    if (this.mode === 'object' && target && this.transformMode !== 'select') {
       this.transformControls.setMode(this.transformMode);
-      this.transformControls.attach(this.selected);
+      this.transformControls.attach(target);
     } else this.transformControls.detach();
   }
 
@@ -317,7 +322,7 @@ export class Viewer {
     }
     if (this.selected) {
       this.selected.updateWorldMatrix(true, false);
-      this.frameBox(new THREE.Box3().setFromObject(this.selected), 1.9);
+      this.frameBox(new THREE.Box3().setFromObject(this.selectedGroup || this.selected), 1.9);
       return;
     }
     if (this.objects.length > 0) {
@@ -330,6 +335,7 @@ export class Viewer {
   setMode(mode) {
     const wasAnimate = this.mode === 'animate';
     this.mode = mode;
+    if (mode !== 'object' && this.selectedGroup) this.selectedGroup = null;
     this.syncTransformControls();
     const animate = mode === 'animate';
     this.modelRoot.visible = !animate;
@@ -419,6 +425,7 @@ export class Viewer {
   }
 
   select(id) {
+    this.selectedGroup = null;
     this.selected = id ? this.getObject(id) : null;
     this.syncTransformControls();
     this.updateSelectionBox();
@@ -426,7 +433,7 @@ export class Viewer {
   }
 
   getSelectionInfo() {
-    if (!this.selected || this.mode === 'animate') return null;
+    if (!this.selected || this.selectedGroup || this.mode === 'animate') return null;
     const mesh = this.selected;
     const material = mesh.material;
     return {
@@ -454,7 +461,7 @@ export class Viewer {
       return;
     }
     this.selected.updateWorldMatrix(true, false);
-    this.selectionBox.setFromObject(this.selected);
+    this.selectionBox.setFromObject(this.selectedGroup || this.selected);
     this.selectionBox.visible = true;
   }
 
@@ -509,13 +516,13 @@ export class Viewer {
     this.clearParticlePreview(mesh);
     delete mesh.userData.particleEffect;
     if (!options) return;
-    const effect = { rate: Number(options.rate), lifetime: Number(options.lifetime), speed: Number(options.speed), size: Number(options.size), color: options.color, texture: String(options.texture || '').trim() };
+    const effect = normalizeParticleEffect(options);
     mesh.userData.particleEffect = effect;
     const count = Math.min(160, Math.ceil(effect.rate * effect.lifetime));
     if (!count) return;
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
-    const material = new THREE.PointsMaterial({ color: effect.color, size: Math.max(.03, Math.min(.5, effect.size * .12)), transparent: true, opacity: .8, depthWrite: false });
+    const material = new THREE.PointsMaterial({ color: effect.color, size: Math.max(.03, Math.min(.5, effect.size * .12)), transparent: true, opacity: 1 - effect.transparency, depthWrite: false });
     const points = new THREE.Points(geometry, material);
     points.frustumCulled = false;
     mesh.add(points);
@@ -531,8 +538,11 @@ export class Viewer {
       for (let i = 0; i < positions.count; i++) {
         const age = (this.particleTime + i * effect.lifetime / positions.count) % effect.lifetime;
         const angle = i * 2.39996;
-        const spread = .15 + age * .18;
-        positions.setXYZ(i, Math.cos(angle) * spread, age * Math.min(effect.speed, 10) * .35, Math.sin(angle) * spread);
+        const fraction = ((i * 73) % 157) / 156;
+        const deviation = THREE.MathUtils.degToRad(effect.spread) * Math.sqrt(fraction);
+        const radial = Math.sin(deviation) * effect.speed * age;
+        const height = Math.cos(deviation) * effect.speed * age + .5 * effect.accelerationY * age * age;
+        positions.setXYZ(i, Math.cos(angle) * radial, height, Math.sin(angle) * radial);
       }
       positions.needsUpdate = true;
     }
@@ -543,13 +553,19 @@ export class Viewer {
     const mesh = this.selected;
     const index = this.objects.indexOf(mesh);
     if (index >= 0) this.objects.splice(index, 1);
-    this.modelRoot.remove(mesh);
+    const parent = mesh.parent;
+    mesh.removeFromParent();
+    if (parent?.userData?.isHaruGroup && parent.children.length === 0) {
+      parent.removeFromParent();
+      this.groups = this.groups.filter((group) => group !== parent);
+    }
     this.clearParticlePreview(mesh);
     mesh.geometry.dispose();
     mesh.material.dispose();
     this.history = this.history.filter((command) => command.mesh !== mesh);
     this.redoHistory = this.redoHistory.filter((command) => command.mesh !== mesh);
     this.selected = null;
+    this.selectedGroup = null;
     this.syncTransformControls();
     this.updateSelectionBox();
     this.callbacks.onSelectionChange?.(null);
@@ -570,10 +586,10 @@ export class Viewer {
       id: `object_${++this.objectCounter}`,
       name: mesh.name,
     };
-    mesh.position.copy(source.position);
+    source.updateWorldMatrix(true, false);
+    const localToRoot = new THREE.Matrix4().copy(this.modelRoot.matrixWorld).invert().multiply(source.matrixWorld);
+    localToRoot.decompose(mesh.position, mesh.quaternion, mesh.scale);
     mesh.position.x += 0.9;
-    mesh.rotation.copy(source.rotation);
-    mesh.scale.copy(source.scale);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.modelRoot.add(mesh);
@@ -602,10 +618,73 @@ export class Viewer {
     return { triangles, vertices, objects: this.objects.length, selected };
   }
 
+  createGroup(ids) {
+    const members = [...new Set(ids)].map((id) => this.getObject(id));
+    if (members.length < 2 || members.some((mesh) => !mesh || mesh.parent !== this.modelRoot)) throw new Error('Choose at least two ungrouped parts');
+    if (!this.groups) this.groups = [];
+    const group = new THREE.Group();
+    group.name = `Group ${this.groups.length + 1}`;
+    group.userData = { isHaruGroup: true, groupId: `group_${Date.now()}_${++this.objectCounter}` };
+    this.modelRoot.add(group);
+    members.forEach((mesh) => group.attach(mesh));
+    this.groups.push(group);
+    this.selectGroup(group.userData.groupId);
+    this.callbacks.onSceneChange?.(this.getStats());
+    return group;
+  }
+
+  selectGroup(id) {
+    const group = (this.groups || []).find((item) => item.userData.groupId === id);
+    if (!group) return;
+    this.selectedGroup = group;
+    this.selected = group.children.find((child) => this.objects.includes(child)) || null;
+    if (this.transformMode === 'scale') this.transformMode = 'select';
+    this.syncTransformControls(); this.updateSelectionBox();
+    this.callbacks.onSelectionChange?.(this.getSelectionInfo());
+  }
+
+  scaleSelectedGroup(factor) {
+    const group = this.selectedGroup;
+    if (!group) throw new Error('Select a group first');
+    const next = group.scale.x * factor;
+    if (!Number.isFinite(next) || next < 0.01 || next > 100) throw new Error('Group scale must be between 0.01 and 100');
+    const before = this.captureTransform(group);
+    group.scale.setScalar(next);
+    group.updateMatrixWorld(true);
+    this.history.push({ kind: 'transform', mesh: group, before, after: this.captureTransform(group) });
+    if (this.history.length > this.historyLimit) this.history.shift();
+    this.redoHistory = [];
+    this.updateSelectionBox();
+    this.callbacks.onHistoryChange?.(this.canUndo(), this.canRedo());
+    this.callbacks.onSceneChange?.(this.getStats());
+  }
+
+  ungroupSelected() {
+    const group = this.selectedGroup;
+    if (!group) throw new Error('Select a group first');
+    this.modelRoot.updateMatrixWorld(true);
+    const members = [...group.children].filter((child) => this.objects.includes(child));
+    members.forEach((mesh) => this.modelRoot.attach(mesh));
+    group.removeFromParent();
+    this.groups = this.groups.filter((item) => item !== group);
+    this.history = this.history.filter((command) => command.mesh !== group);
+    this.redoHistory = this.redoHistory.filter((command) => command.mesh !== group);
+    this.selectedGroup = null;
+    this.select(members[0]?.userData.id || null);
+    this.callbacks.onHistoryChange?.(this.canUndo(), this.canRedo());
+    this.callbacks.onSceneChange?.(this.getStats());
+  }
+
+  serializeGroups() {
+    return (this.groups || []).map((group) => ({ id: group.userData.groupId, name: group.name,
+      position: group.position.toArray(), rotation: [group.rotation.x, group.rotation.y, group.rotation.z], scale: group.scale.toArray() }));
+  }
+
   // Project data preserves local geometry (including sculpt edits), transforms and visibility.
   serializeProject() {
     return this.objects.map((mesh) => ({
       geometry: new THREE.BufferGeometry().copy(mesh.geometry).toJSON(), name: mesh.name, kind: mesh.userData.kind,
+      ...(mesh.parent?.userData?.isHaruGroup ? { groupId: mesh.parent.userData.groupId } : {}),
       position: mesh.position.toArray(), rotation: [mesh.rotation.x, mesh.rotation.y, mesh.rotation.z],
       scale: mesh.scale.toArray(), visible: mesh.visible,
       color: mesh.material.color.getHex(), roughness: mesh.material.roughness,
@@ -614,7 +693,8 @@ export class Viewer {
     }));
   }
 
-  restoreProject(objects) {
+  restoreProject(objects, groups = []) {
+    if (!Array.isArray(groups)) throw new Error('Invalid project groups');
     if (!Array.isArray(objects)) throw new Error('Invalid project objects');
     // Parse everything before replacing the scene so an invalid save cannot destroy the open work.
     const loader = new THREE.BufferGeometryLoader();
@@ -637,15 +717,26 @@ export class Viewer {
       mesh.receiveShadow = true;
       return mesh;
     });
-    this.objects.forEach((mesh) => { this.modelRoot.remove(mesh); this.clearParticlePreview(mesh); mesh.geometry.dispose(); mesh.material.dispose(); });
+    const restoredGroups = groups.map((item) => {
+      if (!item || typeof item.id !== 'string' || typeof item.name !== 'string' || ![item.position, item.rotation, item.scale].every((v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)) || (item.scale[0] < 0.01 || item.scale[0] > 100 || item.scale.some((v) => Math.abs(v - item.scale[0]) > 1e-8))) throw new Error('Invalid project group');
+      const group = new THREE.Group(); group.name = item.name; group.userData = { isHaruGroup: true, groupId: item.id };
+      group.position.fromArray(item.position); group.rotation.set(...item.rotation); group.scale.fromArray(item.scale); return group;
+    });
+    const groupMap = new Map(restoredGroups.map((group) => [group.userData.groupId, group]));
+    if (groupMap.size !== restoredGroups.length || objects.some((item) => item.groupId && !groupMap.has(item.groupId))) throw new Error('Invalid group references');
+    this.objects.forEach((mesh) => { mesh.removeFromParent(); this.clearParticlePreview(mesh); mesh.geometry.dispose(); mesh.material.dispose(); });
+    (this.groups || []).forEach((group) => group.removeFromParent());
+    this.groups = restoredGroups;
+    this.groups.forEach((group) => this.modelRoot.add(group));
     this.objects = restored;
     restored.forEach((mesh, index) => {
-      this.modelRoot.add(mesh);
+      (groupMap.get(objects[index].groupId) || this.modelRoot).add(mesh);
       if (objects[index].particleEffect) this.setParticleEffect(mesh, objects[index].particleEffect);
     });
     this.history = [];
     this.redoHistory = [];
     this.selected = null;
+    this.selectedGroup = null;
     this.syncTransformControls();
     this.updateSelectionBox();
     this.callbacks.onHistoryChange?.(false, false);
@@ -925,6 +1016,12 @@ export class Viewer {
       );
       const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
       this.gesture = { type: 'multi', center, distance };
+    } else if (this.pointers.size >= 3) {
+      const points = [...this.pointers.values()].slice(0, 3);
+      this.gesture = { type: 'three-pan', center: new THREE.Vector2(
+        points.reduce((sum, point) => sum + point.x, 0) / 3,
+        points.reduce((sum, point) => sum + point.y, 0) / 3,
+      ) };
     }
   }
 
@@ -961,6 +1058,21 @@ export class Viewer {
       const scale = this.orbit.distance * 0.0017;
       const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 0);
       const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 1);
+      this.orbit.target.addScaledVector(right, -dx * scale).addScaledVector(up, dy * scale);
+      this.updateCamera();
+      return;
+    }
+
+    if (this.gesture?.type === 'three-pan') {
+      const points = [...this.pointers.values()].slice(0, 3);
+      if (points.length < 3) return;
+      const center = new THREE.Vector2(points.reduce((sum, point) => sum + point.x, 0) / 3, points.reduce((sum, point) => sum + point.y, 0) / 3);
+      const dx = center.x - this.gesture.center.x, dy = center.y - this.gesture.center.y;
+      this.gesture.center.copy(center);
+      this.camera.updateMatrixWorld();
+      const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 0);
+      const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 1);
+      const scale = this.orbit.distance * 0.0017;
       this.orbit.target.addScaledVector(right, -dx * scale).addScaledVector(up, dy * scale);
       this.updateCamera();
       return;
@@ -1026,13 +1138,14 @@ export class Viewer {
       }
     }
 
-    if (this.pointers.size >= 2 && this.gesture?.type === 'multi') {
-      // Rebase if one of three or more fingers lifts, avoiding a camera jump.
+    if (this.pointers.size >= 3 && this.gesture?.type === 'three-pan') {
+      const points = [...this.pointers.values()].slice(0, 3);
+      this.gesture.center.set(points.reduce((sum, p) => sum + p.x, 0) / 3, points.reduce((sum, p) => sum + p.y, 0) / 3);
+    } else if (this.pointers.size === 2 && ['multi', 'three-pan'].includes(this.gesture?.type)) {
       const [a, b] = [...this.pointers.values()];
-      this.gesture.center.set((a.x + b.x) / 2, (a.y + b.y) / 2);
-      this.gesture.distance = Math.hypot(a.x - b.x, a.y - b.y);
+      this.gesture = { type: 'multi', center: new THREE.Vector2((a.x + b.x) / 2, (a.y + b.y) / 2), distance: Math.hypot(a.x - b.x, a.y - b.y) };
     }
-    if (this.pointers.size === 1 && this.gesture?.type === 'multi') {
+    if (this.pointers.size === 1 && ['multi', 'three-pan'].includes(this.gesture?.type)) {
       // Continue orbiting from the remaining finger without a jump or an accidental tap.
       const point = [...this.pointers.values()][0];
       this.gesture = { type: 'orbit', x: point.x, y: point.y, startX: point.x, startY: point.y, moved: true, button: 0 };
