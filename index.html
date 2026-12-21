@@ -1,11 +1,12 @@
 <!doctype html>
-<html lang="th">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/haru-app-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0c0d12" />
-    <meta name="description" content="Haru Studio v0.1 — ปั้นโมเดล 3D และ export เข้า Roblox Studio" />
-    <title>Haru Studio v0.1</title>
+    <meta name="description" content="Haru Studio v0.4 — Mobile 3D sculpting and animation" />
+    <title>Haru Studio v0.4</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -38,45 +39,52 @@
     </svg>
 
     <main id="app" data-mode="object">
+      <div class="workspace-caption"><span class="workspace-status"></span> CREATIVE WORKSPACE <span> / </span> EDITOR</div>
       <div id="viewport-host" class="viewport-host"></div>
       <div class="viewport-vignette" aria-hidden="true"></div>
 
       <header class="topbar">
-        <div class="brand" aria-label="Haru Studio v0.1">
+        <div class="brand" aria-label="Haru Studio v0.4">
           <span class="brand-dot"></span>
           <span class="brand-word">HARU</span>
           <span class="brand-sub">STUDIO</span>
-          <span class="brand-version">v0.1</span>
+          <span class="brand-version">v0.4</span>
         </div>
 
-        <div class="project-chip" title="โปรเจกต์ปัจจุบัน">
-          <span class="saved-dot"></span>
-          <span>Untitled Sculpt</span>
-        </div>
+        <button type="button" class="project-chip" id="projects-btn" title="Projects">
+          <span aria-hidden="true">‹ Projects /</span>
+          <span id="project-name">Untitled Project</span>
+        </button>
 
-        <nav class="mode-switch" aria-label="โหมดทำงาน">
+        <nav class="mode-switch" aria-label="Work mode">
           <button type="button" class="mode-btn is-active" data-mode="object" aria-pressed="true">
-            <svg class="icon"><use href="#i-cube"></use></svg><span>โมเดล</span>
+            <svg class="icon"><use href="#i-cube"></use></svg><span>Model</span>
           </button>
           <button type="button" class="mode-btn" data-mode="sculpt" aria-pressed="false">
-            <svg class="icon"><use href="#i-brush"></use></svg><span>ปั้น</span>
+            <svg class="icon"><use href="#i-brush"></use></svg><span>Sculpt</span>
           </button>
-          <button type="button" class="mode-btn" data-mode="animate" aria-pressed="false">
-            <svg class="icon"><use href="#i-play"></use></svg><span>อนิเมชัน</span>
+          <button type="button" class="mode-btn" id="rig-tools-btn">
+            <svg class="icon"><use href="#i-bone"></use></svg><span>Rig tools</span>
           </button>
         </nav>
 
         <div class="top-actions">
+          <button type="button" class="icon-btn" id="quick-save-btn" title="Save project" aria-label="Save project"><svg class="icon"><use href="#i-save"></use></svg></button>
+          <button type="button" class="icon-btn" id="settings-btn" title="Settings" aria-label="Settings"><svg class="icon"><use href="#i-sliders"></use></svg></button>
+          <button type="button" class="icon-btn mobile-projects" id="mobile-projects-btn" title="Projects and save" aria-label="Projects and save"><svg class="icon"><use href="#i-save"></use></svg></button>
+          <button type="button" class="icon-btn" id="avatar-btn" title="Roblox avatar tools" aria-label="Roblox avatar tools"><svg class="icon"><use href="#i-bone"></use></svg></button>
+          <button type="button" class="icon-btn" id="environment-btn" title="Project lighting" aria-label="Project lighting">☼</button>
+          <button type="button" class="icon-btn" id="vfx-btn" title="Particle creator" aria-label="Particle creator"><svg class="icon"><use href="#i-spark"></use></svg></button>
           <button type="button" class="icon-btn" id="undo-btn" title="Undo stroke" aria-label="Undo stroke" disabled>
             <svg class="icon"><use href="#i-undo"></use></svg>
           </button>
           <button type="button" class="icon-btn" id="redo-btn" title="Redo stroke" aria-label="Redo stroke" disabled>
             <svg class="icon"><use href="#i-redo"></use></svg>
           </button>
-          <button type="button" class="icon-btn help-btn" id="help-btn" title="วิธีใช้" aria-label="วิธีใช้">
+          <button type="button" class="icon-btn help-btn" id="help-btn" title="Help" aria-label="Help">
             <svg class="icon"><use href="#i-help"></use></svg>
           </button>
-          <button type="button" class="icon-btn inspector-toggle" id="inspector-toggle" title="เปิด inspector" aria-label="เปิด inspector">
+          <button type="button" class="icon-btn inspector-toggle" id="inspector-toggle" title="Open inspector" aria-label="Open inspector">
             <svg class="icon"><use href="#i-sliders"></use></svg>
           </button>
           <button type="button" class="primary-btn" id="export-btn">
@@ -85,15 +93,19 @@
         </div>
       </header>
 
-      <aside class="toolrail" aria-label="เครื่องมือ">
+      <aside class="toolrail" aria-label="Tools">
         <div class="rail-section" id="rail-object">
-          <button type="button" class="rail-btn" data-action="frame" title="จัดกรอบวัตถุ">
+          <button type="button" class="rail-btn transform-btn is-active" data-transform="select" title="Select objects" aria-label="Select objects"><span class="transform-symbol">↖</span><span>Select</span></button>
+          <button type="button" class="rail-btn transform-btn" data-transform="translate" title="Move selected object" aria-label="Move selected object"><span class="transform-symbol">✥</span><span>Move</span></button>
+          <button type="button" class="rail-btn transform-btn" data-transform="rotate" title="Rotate selected object" aria-label="Rotate selected object"><span class="transform-symbol">⟳</span><span>Rotate</span></button>
+          <button type="button" class="rail-btn transform-btn" data-transform="scale" title="Scale selected object" aria-label="Scale selected object"><span class="transform-symbol">⤢</span><span>Scale</span></button>
+          <button type="button" class="rail-btn" data-action="frame" title="Frame object">
             <svg class="icon"><use href="#i-frame"></use></svg><span>Frame</span>
           </button>
-          <button type="button" class="rail-btn" data-action="duplicate" title="ทำสำเนา">
+          <button type="button" class="rail-btn" data-action="duplicate" title="Duplicate">
             <svg class="icon"><use href="#i-duplicate"></use></svg><span>Copy</span>
           </button>
-          <button type="button" class="rail-btn danger" data-action="delete" title="ลบวัตถุ">
+          <button type="button" class="rail-btn danger" data-action="delete" title="Delete object">
             <svg class="icon"><use href="#i-trash"></use></svg><span>Delete</span>
           </button>
         </div>
@@ -124,7 +136,7 @@
           <div class="rail-label">RIG</div>
           <button type="button" class="rail-btn rig-btn is-active" data-rig="R6" title="R6 rig"><span class="rig-badge">R6</span></button>
           <button type="button" class="rail-btn rig-btn" data-rig="R15" title="R15 rig"><span class="rig-badge">R15</span></button>
-          <button type="button" class="rail-btn" data-action="frame" title="จัดกรอบ rig">
+          <button type="button" class="rail-btn" data-action="frame" title="Frame rig">
             <svg class="icon"><use href="#i-frame"></use></svg><span>Frame</span>
           </button>
         </div>
@@ -134,33 +146,26 @@
         <div class="inspector-head">
           <div>
             <div class="eyebrow">INSPECTOR</div>
-            <div class="inspector-title" id="inspector-title">โมเดล</div>
+            <div class="inspector-title" id="inspector-title">Model</div>
           </div>
-          <button type="button" class="icon-btn inspector-close" id="inspector-close" aria-label="ปิด inspector">
+          <button type="button" class="icon-btn inspector-close" id="inspector-close" aria-label="Close inspector">
             <svg class="icon"><use href="#i-close"></use></svg>
           </button>
         </div>
 
         <section class="panel-section" id="panel-object">
-          <div class="section-label">เพิ่มวัตถุ</div>
-          <div class="add-grid" id="add-grid">
-            <button type="button" class="add-btn" data-add="sculptOrb"><span class="add-orb"></span><span>Sculpt Orb</span></button>
-            <button type="button" class="add-btn" data-add="sphere"><span class="add-orb pink"></span><span>Sphere</span></button>
-            <button type="button" class="add-btn" data-add="box"><span class="add-box"></span><span>Box</span></button>
-            <button type="button" class="add-btn" data-add="cylinder"><span class="add-cyl"></span><span>Cylinder</span></button>
-            <button type="button" class="add-btn" data-add="cone"><span class="add-cone"></span><span>Cone</span></button>
-            <button type="button" class="add-btn" data-add="torus"><span class="add-torus"></span><span>Torus</span></button>
-            <button type="button" class="add-btn" data-add="plane"><span class="add-plane"></span><span>Plane</span></button>
-          </div>
+          <div class="section-label">SHAPE LIBRARY</div>
+          <p class="shape-library-hint">Choose a base and sculpt it in Sculpt mode.</p>
+          <div class="add-grid" id="add-grid"></div>
 
           <div class="empty-state" id="object-empty">
             <svg class="icon"><use href="#i-cube"></use></svg>
-            <p>แตะวัตถุใน viewport หรือเพิ่มวัตถุใหม่</p>
+            <p>Select an object in the viewport or add a new object</p>
           </div>
 
           <div id="object-props" hidden>
             <div class="divider"></div>
-            <label class="field-label" for="obj-name">ชื่อวัตถุ</label>
+            <label class="field-label" for="obj-name">Object name</label>
             <input class="text-input" id="obj-name" type="text" autocomplete="off" spellcheck="false" />
             <div class="meta-row" id="obj-meta"></div>
 
@@ -180,12 +185,12 @@
               <input class="num-input" data-prop="scale" data-axis="z" type="number" step="0.01" aria-label="Scale Z" />
             </div>
 
-            <div class="section-label">วัสดุ</div>
+            <div class="section-label">Material</div>
             <div class="color-row">
-              <input id="obj-color" class="color-input" type="color" aria-label="สีวัตถุ" />
+              <input id="obj-color" class="color-input" type="color" aria-label="Object color" />
               <div class="color-text">
                 <span>Base color</span>
-                <small>ใช้เป็นสีใน glTF / MTL</small>
+                <small>Color used in glTF / MTL</small>
               </div>
             </div>
             <label class="range-row"><span>Roughness</span><input id="obj-roughness" type="range" min="0" max="1" step="0.01" /><output id="obj-roughness-value">0.54</output></label>
@@ -194,43 +199,45 @@
 
           <div class="divider"></div>
           <div class="section-head"><div class="section-label">Scene</div><span class="count-chip" id="scene-count">0</span></div>
+          <div class="group-actions"><button class="secondary-btn" type="button" id="group-selected">Group checked</button><button class="secondary-btn" type="button" id="ungroup-selected">Ungroup</button><button class="secondary-btn" type="button" id="group-smaller" title="Scale selected group down">Group −</button><button class="secondary-btn" type="button" id="group-larger" title="Scale selected group up">Group +</button></div>
+          <p class="group-hint">Check ungrouped parts to group. Select a group to move or rotate it; Group + / − scales uniformly.</p>
           <div class="outliner" id="outliner"></div>
         </section>
 
         <section class="panel-section" id="panel-sculpt" hidden>
           <div class="sculpt-target">
             <div class="eyebrow">TARGET</div>
-            <div class="target-name" id="sculpt-target">ยังไม่ได้เลือกวัตถุ</div>
+            <div class="target-name" id="sculpt-target">No object selected</div>
             <div class="meta-row" id="sculpt-meta"></div>
           </div>
           <div class="hint-card" id="sculpt-hint">
             <svg class="icon"><use href="#i-brush"></use></svg>
-            <p>เลือก brush แล้วลากนิ้วบนผิวโมเดล ใช้สองนิ้วเพื่อหมุนกล้อง</p>
+            <p>Choose a brush and drag on the model. Use two fingers to orbit.</p>
           </div>
           <div class="setting-row">
-            <div><div class="setting-title">Mirror X</div><div class="setting-sub">ปั้นสองข้างพร้อมกัน</div></div>
+            <div><div class="setting-title">Mirror X</div><div class="setting-sub">Sculpt both sides at once</div></div>
             <button type="button" class="toggle" id="sculpt-symmetry" aria-pressed="true"><span></span></button>
           </div>
           <div class="divider"></div>
-          <div class="section-label">เทคนิค</div>
+          <div class="section-label">Tips</div>
           <ul class="tip-list">
-            <li>Clay เหมาะกับการเพิ่มเนื้อทีละน้อย</li>
-            <li>Smooth ใช้เก็บรอยหยาบหลังปั้น</li>
-            <li>Crease ทำร่องคมอย่างตาหรือข้อต่อ</li>
-            <li>Undo ทำงานต่อหนึ่ง stroke</li>
+            <li>Clay gradually adds volume</li>
+            <li>Smooth softens rough areas</li>
+            <li>Crease creates sharp grooves</li>
+            <li>Undo reverts one stroke</li>
           </ul>
         </section>
 
         <section class="panel-section" id="panel-animate" hidden>
           <div class="section-label">Clip</div>
-          <label class="field-label" for="clip-name">ชื่อ animation</label>
+          <label class="field-label" for="clip-name">Animation name</label>
           <input class="text-input" id="clip-name" type="text" autocomplete="off" spellcheck="false" />
           <div class="inline-fields">
-            <label class="field-label" for="clip-duration">ความยาว (วินาที)</label>
+            <label class="field-label" for="clip-duration">Duration (seconds)</label>
             <input class="num-input wide" id="clip-duration" type="number" min="0.1" max="30" step="0.1" />
           </div>
           <div class="setting-row">
-            <div><div class="setting-title">Loop</div><div class="setting-sub">เล่นวนเมื่อจบ</div></div>
+            <div><div class="setting-title">Loop</div><div class="setting-sub">Repeat playback</div></div>
             <button type="button" class="toggle" id="clip-loop" aria-pressed="true"><span></span></button>
           </div>
           <div class="meta-row" id="anim-meta"></div>
@@ -248,24 +255,27 @@
             <svg class="icon"><use href="#i-bone"></use></svg><span>Reset bone</span>
           </button>
           <div class="hint-card compact">
-            <p>ตั้งท่าแล้วกด <strong>+ Keyframe</strong> ที่ timeline เพื่อบันทึกท่า</p>
+            <p>Pose the rig and press <strong>+ Keyframe</strong> on the timeline to save a pose</p>
           </div>
         </section>
       </aside>
 
-      <button type="button" class="inspector-scrim" id="inspector-scrim" aria-label="ปิด inspector" hidden></button>
+      <button type="button" class="inspector-scrim" id="inspector-scrim" aria-label="Close inspector" hidden></button>
 
+      <div class="movement-pad" id="movement-pad" role="application" aria-label="Camera movement pad; drag to move" title="Drag to move the camera">
+        <span class="movement-pad-label">MOVE</span><span class="movement-thumb"></span>
+      </div>
       <section class="bottomdock" id="dock-object">
         <div class="dock-main">
-          <div class="dock-title"><span class="live-dot"></span><span id="obj-dock-title">Sculpt Orb</span></div>
-          <div class="dock-hint">ลากเพื่อหมุน · สองนิ้วเพื่อซูม · แตะเพื่อเลือก</div>
+          <div class="dock-title"><span class="live-dot"></span><span id="obj-dock-title">Empty workspace</span></div>
+          <div class="dock-hint">Drag to look · pinch to zoom · use pad to move</div>
         </div>
         <div class="dock-stats" id="obj-dock-stats">0 tris · 0 verts</div>
       </section>
 
       <section class="bottomdock sculpt-dock" id="dock-sculpt" hidden>
         <div class="dock-main sculpt-controls">
-          <div class="brush-target"><span class="brush-dot"></span><span id="sculpt-dock-target">ยังไม่ได้เลือก</span></div>
+          <div class="brush-target"><span class="brush-dot"></span><span id="sculpt-dock-target">Nothing selected</span></div>
           <label class="range-row slim"><span>Size</span><input id="brush-size" type="range" min="0.06" max="1.4" step="0.01" /><output id="brush-size-value">0.34</output></label>
           <label class="range-row slim"><span>Strength</span><input id="brush-strength" type="range" min="0.05" max="1" step="0.01" /><output id="brush-strength-value">0.50</output></label>
           <button type="button" class="chip-toggle is-active" id="dock-symmetry" aria-pressed="true">Mirror X</button>
@@ -274,15 +284,15 @@
 
       <section class="timeline-dock" id="dock-animate" hidden>
         <div class="timeline-head">
-          <button type="button" class="icon-btn" id="anim-play" aria-label="เล่น animation"><svg class="icon"><use href="#i-play"></use></svg></button>
+          <button type="button" class="icon-btn" id="anim-play" aria-label="Play animation"><svg class="icon"><use href="#i-play"></use></svg></button>
           <div class="time-readout" id="anim-time">0.00 / 1.00s</div>
           <div class="timeline-actions">
             <button type="button" class="secondary-btn small" id="anim-add-key"><svg class="icon"><use href="#i-key"></use></svg><span>Keyframe</span></button>
-            <button type="button" class="icon-btn" id="anim-delete-key" title="ลบ keyframe ใกล้ตำแหน่งปัจจุบัน" aria-label="ลบ keyframe"><svg class="icon"><use href="#i-trash"></use></svg></button>
+            <button type="button" class="icon-btn" id="anim-delete-key" title="Delete nearby keyframe" aria-label="Delete keyframe"><svg class="icon"><use href="#i-trash"></use></svg></button>
           </div>
         </div>
         <div class="timeline-wrap">
-          <input id="anim-scrub" class="scrub" type="range" min="0" max="1" step="0.001" value="0" aria-label="เลื่อนเวลา animation" />
+          <input id="anim-scrub" class="scrub" type="range" min="0" max="1" step="0.001" value="0" aria-label="Scrub animation" />
           <div class="timeline-markers" id="timeline-markers"></div>
         </div>
         <div class="timeline-foot"><span>0.00s</span><span id="timeline-end">1.00s</span></div>

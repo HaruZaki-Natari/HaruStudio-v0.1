@@ -57,3 +57,31 @@ test('validation reports bad indices and oversized meshes', () => {
   assert.equal(oversized.robloxReady, false);
   assert.match(oversized.warnings.join(' '), /เกิน limit/);
 });
+
+test('GLB has a valid header and JSON and binary chunks', async () => {
+  const { buildGlb } = await import('../src/lib/gltf.js');
+  const result = buildGlb([triangle]);
+  const view = new DataView(result.buffer, result.byteOffset, result.byteLength);
+  assert.equal(view.getUint32(0, true), 0x46546c67);
+  assert.equal(view.getUint32(4, true), 2);
+  assert.equal(view.getUint32(8, true), result.length);
+  const jsonSize = view.getUint32(12, true);
+  assert.equal(jsonSize % 4, 0);
+  assert.equal(view.getUint32(16, true), 0x4e4f534a);
+  const doc = JSON.parse(new TextDecoder().decode(result.subarray(20, 20 + jsonSize)).trim());
+  assert.equal(doc.asset.version, '2.0');
+  assert.equal(doc.buffers[0].uri, undefined);
+  const binStart = 20 + jsonSize;
+  assert.equal(view.getUint32(binStart + 4, true), 0x004e4942);
+  assert.equal(view.getUint32(binStart, true), doc.buffers[0].byteLength);
+  assert.equal(binStart + 8 + doc.buffers[0].byteLength, result.length);
+});
+
+test('glTF export normalizes vectors and gives zero normals a safe unit fallback', () => {
+  const doc = JSON.parse(buildGltf([{ ...triangle, normals: [0,0,0, 0,0,2, 0,3,0] }]));
+  const bytes = Buffer.from(doc.buffers[0].uri.split(',')[1], 'base64');
+  const attr = doc.accessors[doc.meshes[0].primitives[0].attributes.NORMAL];
+  const view = doc.bufferViews[attr.bufferView];
+  const normals = Array.from({ length: 9 }, (_, i) => bytes.readFloatLE(view.byteOffset + i * 4));
+  assert.deepEqual(normals, [0,1,0, 0,0,1, 0,1,0]);
+});

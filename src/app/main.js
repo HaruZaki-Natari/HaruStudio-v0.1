@@ -1,9 +1,15 @@
-import { Capacitor } from '@capacitor/core';
-import { Directory, Filesystem } from '@capacitor/filesystem';
-import { Share } from '@capacitor/share';
+import { Capacitor, registerPlugin } from '@capacitor/core';
+const HaruSaveFile = registerPlugin('HaruSaveFile');
+const HaruMcp = registerPlugin('HaruMcp');
 import { Viewer } from './viewer.js';
+import { PRIMITIVES } from '../lib/primitives.js';
+import { buildParticleCommand } from '../lib/vfx.js';
+import { DEFAULT_ENVIRONMENT } from '../lib/environment.js';
+import { processMcpMessage } from '../lib/mcp.js';
+import { parseProjectFile, projectContentFingerprint, PROJECT_FILE_LIMIT } from '../lib/project-file.js';
+import { buildAvatarCommand } from '../lib/avatar.js';
 import { validateModel } from '../lib/validate.js';
-import { buildGltf } from '../lib/gltf.js';
+import { buildGltf, buildGlb, base64FromBytes } from '../lib/gltf.js';
 import { buildObj, safeName } from '../lib/obj.js';
 import { buildKeyframeSequenceRbxmx, samplePose, validateClip } from '../lib/animation.js';
 import { getRig, boneNames, emptyPose, defaultClip } from '../lib/rigs.js';
@@ -107,6 +113,7 @@ const viewer = new Viewer(refs.viewportHost, {
   },
   onSelectionChange: (info) => {
     state.selection = info;
+    refreshVfxSelection();
     if (state.mode === 'animate') return;
     renderObjectSelection(info);
     renderSculptTarget(info);
@@ -193,13 +200,24 @@ function showToast(message, type = '') {
 function renderSceneStats(stats = viewer.getStats()) {
   refs.objDockStats.textContent = `${formatNumber(stats.triangles)} tris · ${formatNumber(stats.vertices)} verts`;
   refs.sceneCount.textContent = String(stats.objects);
-  if (!state.selection) refs.objDockTitle.textContent = stats.objects > 0 ? 'ยังไม่ได้เลือกวัตถุ' : 'ยังไม่มีวัตถุ';
+  if (!state.selection) refs.objDockTitle.textContent = stats.objects > 0 ? 'No object selected' : 'No objects';
 }
+
+const groupSelection = new Set();
 
 function renderOutliner() {
   const fragment = document.createDocumentFragment();
   refs.outliner.replaceChildren(fragment);
-  const currentId = viewer.selected?.userData?.id ?? null;
+  const currentId = viewer.selectedGroup ? null : (viewer.selected?.userData?.id ?? null);
+  for (const group of viewer.groups || []) {
+    const button = document.createElement('button'); button.type = 'button';
+    button.className = `outliner-row group-row${viewer.selectedGroup === group ? ' is-active' : ''}`;
+    button.textContent = `▣  ${group.name} (${group.children.length})`;
+    button.onclick = () => { viewer.selectGroup(group.userData.groupId); document.querySelectorAll('.transform-btn').forEach((item) => item.classList.toggle('is-active', item.dataset.transform === viewer.transformMode)); renderOutliner(); };
+    fragment.append(button);
+  }
+  const validIds = new Set(viewer.objects.map((object) => object.userData.id));
+  for (const id of groupSelection) if (!validIds.has(id)) groupSelection.delete(id);
   viewer.objects.forEach((object) => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -216,7 +234,13 @@ function renderOutliner() {
     kind.textContent = object.userData.kind === 'sculptOrb' ? 'orb' : object.userData.kind;
     button.append(swatch, name, kind);
     button.addEventListener('click', () => viewer.select(object.userData.id));
-    fragment.append(button);
+    const row = document.createElement('div'); row.className = 'outliner-check-row';
+    const check = document.createElement('input'); check.type = 'checkbox'; check.checked = groupSelection.has(object.userData.id);
+    check.disabled = Boolean(object.parent?.userData?.isHaruGroup);
+    check.setAttribute('aria-label', `Select ${object.name} for grouping`);
+    check.onchange = () => { if (check.checked) groupSelection.add(object.userData.id); else groupSelection.delete(object.userData.id); };
+    if (check.disabled) { groupSelection.delete(object.userData.id); button.classList.add('group-child'); }
+    row.append(check, button); fragment.append(row);
   });
   refs.outliner.append(fragment);
 }
@@ -270,10 +294,10 @@ function renderObjectSelection(info) {
 function renderSculptTarget(info) {
   if (state.mode !== 'sculpt') return;
   if (!info) {
-    refs.sculptTarget.textContent = 'ยังไม่ได้เลือกวัตถุ';
-    refs.sculptDockTarget.textContent = 'ยังไม่ได้เลือก';
+    refs.sculptTarget.textContent = 'No object selected';
+    refs.sculptDockTarget.textContent = 'Nothing selected';
     refs.sculptMeta.replaceChildren();
-    refs.sculptHint.innerHTML = '<svg class="icon"><use href="#i-brush"></use></svg><p>เลือกวัตถุจาก viewport หรือ outliner ก่อนเริ่มปั้น</p>';
+    refs.sculptHint.innerHTML = '<svg class="icon"><use href="#i-brush"></use></svg><p>Select an object in the viewport or outliner before sculpting</p>';
     return;
   }
   refs.sculptTarget.textContent = info.name;
@@ -282,7 +306,7 @@ function renderSculptTarget(info) {
     makeMetaChip(`${formatNumber(info.vertices)} verts`),
     makeMetaChip(`${formatNumber(info.triangles)} tris`, info.triangles > 20000),
   );
-  refs.sculptHint.innerHTML = '<svg class="icon"><use href="#i-brush"></use></svg><p>เลือก brush แล้วลากนิ้วบนผิวโมเดล ใช้สองนิ้วเพื่อหมุนกล้อง</p>';
+  refs.sculptHint.innerHTML = '<svg class="icon"><use href="#i-brush"></use></svg><p>Choose a brush and drag on the model. Use two fingers to orbit.</p>';
 }
 
 function applyModeChrome(mode) {
@@ -302,7 +326,7 @@ function applyModeChrome(mode) {
   refs.dockObject.hidden = mode !== 'object';
   refs.dockSculpt.hidden = mode !== 'sculpt';
   refs.dockAnimate.hidden = mode !== 'animate';
-  refs.inspectorTitle.textContent = mode === 'object' ? 'โมเดล' : mode === 'sculpt' ? 'ปั้น' : 'อนิเมชัน';
+  refs.inspectorTitle.textContent = mode === 'object' ? 'Model' : mode === 'sculpt' ? 'Sculpt' : 'Animation';
 }
 
 function setMode(mode) {
@@ -348,8 +372,7 @@ function ensureSculptTarget() {
     viewer.select(viewer.objects[viewer.objects.length - 1].userData.id);
     return;
   }
-  viewer.addPrimitive('sculptOrb');
-  showToast('เพิ่ม Sculpt Orb ให้เริ่มปั้น');
+  showToast('Add a shape in Model mode before sculpting');
 }
 
 function prepareAnimationMode() {
@@ -387,7 +410,7 @@ function selectRig(rigId) {
 
 function setPlaying(playing) {
   if (playing && currentClip().keyframes.length === 0) {
-    showToast('เพิ่ม keyframe ก่อนเล่น animation', 'error');
+    showToast('Add a keyframe before playing', 'error');
     return;
   }
   state.playing = playing;
@@ -395,7 +418,7 @@ function setPlaying(playing) {
     const duration = Math.max(0.1, currentClip().duration);
     if (state.currentTime >= duration - 0.001) state.currentTime = 0;
   }
-  refs.animPlay.setAttribute('aria-label', playing ? 'หยุด animation' : 'เล่น animation');
+  refs.animPlay.setAttribute('aria-label', playing ? 'Pause animation' : 'Play animation');
   refs.animPlay.querySelector('use')?.setAttribute('href', playing ? '#i-pause' : '#i-play');
 }
 
@@ -585,7 +608,7 @@ function deleteKeyframe() {
   setPlaying(false);
   const frame = findNearestFrame();
   if (!frame) {
-    showToast('ไม่มี keyframe ใกล้ตำแหน่งนี้', 'error');
+    showToast('No keyframe near this time', 'error');
     return;
   }
   const clip = currentClip();
@@ -610,7 +633,7 @@ function tickAnimation(dt) {
     } else {
       time = duration;
       state.playing = false;
-      refs.animPlay.setAttribute('aria-label', 'เล่น animation');
+      refs.animPlay.setAttribute('aria-label', 'Play animation');
       refs.animPlay.querySelector('use')?.setAttribute('href', '#i-play');
     }
   }
@@ -635,17 +658,7 @@ function textToBase64(text) {
 
 async function downloadText(filename, text, mime = 'text/plain') {
   if (Capacitor.isNativePlatform()) {
-    const result = await Filesystem.writeFile({
-      path: filename,
-      data: textToBase64(text),
-      directory: Directory.Cache,
-      recursive: true,
-    });
-    await Share.share({
-      title: filename,
-      url: result.uri,
-      dialogTitle: 'บันทึกหรือแชร์ไฟล์',
-    });
+    await HaruSaveFile.save({ name: filename, data: textToBase64(text), mime });
     return;
   }
 
@@ -661,6 +674,16 @@ async function downloadText(filename, text, mime = 'text/plain') {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+async function downloadBinary(filename, bytes, mime) {
+  if (Capacitor.isNativePlatform()) {
+    await HaruSaveFile.save({ name: filename, data: base64FromBytes(bytes), mime });
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+  const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename; anchor.rel = 'noopener';
+  document.body.append(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
 function snapshotForExport() {
   return viewer.snapshotModel();
 }
@@ -670,29 +693,32 @@ async function exportModel(kind) {
     const snapshot = snapshotForExport();
     const validation = validateModel(snapshot);
     if (!validation.ok) {
-      showToast(`Export ไม่ได้: ${validation.errors[0]}`, 'error');
+      showToast(`Cannot export: ${validation.errors[0]}`, 'error');
       return;
     }
     if (snapshot.length === 0) {
-      showToast('ยังไม่มีโมเดลให้ export', 'error');
+      showToast('No model to export', 'error');
       return;
     }
-    if (kind === 'gltf') {
+    if (kind === 'glb') {
+      await downloadBinary('haru-scene.glb', buildGlb(snapshot), 'model/gltf-binary');
+      showToast('Exported haru-scene.glb');
+    } else if (kind === 'gltf') {
       const text = buildGltf(snapshot);
       await downloadText('haru-scene.gltf', text, 'model/gltf+json');
-      showToast('ส่งออก haru-scene.gltf แล้ว');
+      showToast('Exported haru-scene.gltf');
     } else {
       const built = buildObj(snapshot, { mtlName: 'haru-scene.mtl' });
       if (kind === 'mtl') {
         await downloadText('haru-scene.mtl', built.mtl, 'text/plain');
-        showToast('ส่งออก haru-scene.mtl แล้ว');
+        showToast('Exported haru-scene.mtl');
       } else {
         await downloadText('haru-scene.obj', built.obj, 'text/plain');
-        showToast('ส่งออก haru-scene.obj แล้ว · โหลด MTL แยกถ้าต้องการวัสดุ');
+        showToast('Exported OBJ; download the MTL separately if needed');
       }
     }
   } catch (error) {
-    showToast(`Export ไม่สำเร็จ: ${error.message}`, 'error');
+    showToast(`Export failed: ${error.message}`, 'error');
   }
 }
 
@@ -709,7 +735,7 @@ async function exportAnimation(rigId) {
     await downloadText(filename, xml, 'application/xml');
     showToast(`ส่งออก ${filename} แล้ว`);
   } catch (error) {
-    showToast(`Export animation ไม่สำเร็จ: ${error.message}`, 'error');
+    showToast(`Animation export failed: ${error.message}`, 'error');
   }
 }
 
@@ -720,11 +746,11 @@ function exportSummaryChips(validation) {
     `<span class="summary-chip">${formatNumber(validation.stats.vertices)} verts</span>`,
   ];
   if (validation.robloxReady) {
-    chips.push('<span class="summary-chip good">อยู่ในเกณฑ์ MeshPart</span>');
+    chips.push('<span class="summary-chip good">Within MeshPart triangle budget</span>');
   } else if (validation.ok) {
-    chips.push('<span class="summary-chip warn">มี mesh ใหญ่กว่า 20k tris</span>');
+    chips.push('<span class="summary-chip warn">Mesh exceeds 20k triangles</span>');
   } else {
-    chips.push('<span class="summary-chip warn">ยัง export ไม่ได้</span>');
+    chips.push('<span class="summary-chip warn">Cannot export</span>');
   }
   return chips.join('');
 }
@@ -757,10 +783,10 @@ function buildExportModal() {
     notices.push('<div class="notice warn">ยังไม่มีโมเดลใน scene — เพิ่มวัตถุก่อน export โมเดล หรือ export animation ด้านล่างได้</div>');
   }
   if (modelValidation.errors.length > 0) {
-    notices.push(`<div class="notice error"><strong>พบปัญหา:</strong><ul>${modelValidation.errors.slice(0, 6).map((error) => `<li>${escapeHtml(error)}</li>`).join('')}</ul></div>`);
+    notices.push(`<div class="notice error"><strong>Problems:</strong><ul>${modelValidation.errors.slice(0, 6).map((error) => `<li>${escapeHtml(error)}</li>`).join('')}</ul></div>`);
   }
   if (modelValidation.warnings.length > 0) {
-    notices.push(`<div class="notice warn"><strong>ควรตรวจก่อน import:</strong><ul>${modelValidation.warnings.slice(0, 6).map((warning) => `<li>${escapeHtml(warning)}</li>`).join('')}</ul></div>`);
+    notices.push(`<div class="notice warn"><strong>Check before import:</strong><ul>${modelValidation.warnings.slice(0, 6).map((warning) => `<li>${escapeHtml(warning)}</li>`).join('')}</ul></div>`);
   }
   if (modelValidation.stats.degenerate > 0 && modelValidation.warnings.length === 0) {
     notices.push('<div class="notice warn">มี triangle ที่แบนหรือซ้ำ อาจทำให้ shading ผิดปกติ</div>');
@@ -775,11 +801,11 @@ function buildExportModal() {
     const keys = result.clip.keyframes.length;
     const label = result.validation.ok
       ? `${keys} keys · ${Number(result.clip.duration).toFixed(1)}s`
-      : escapeHtml(result.validation.errors[0] ?? 'ยังไม่พร้อม');
+      : escapeHtml(result.validation.errors[0] ?? 'Not ready');
     return `
       <div class="inline-fields" style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,.05)">
         <div><div class="setting-title">${rig}</div><div class="setting-sub">${label}</div></div>
-        <button type="button" class="secondary-btn small" data-export="anim-${rig.toLowerCase()}" ${result.validation.ok ? '' : 'disabled'}>ดาวน์โหลด</button>
+        <button type="button" class="secondary-btn small" data-export="anim-${rig.toLowerCase()}" ${result.validation.ok ? '' : 'disabled'}>Download</button>
       </div>`;
   }).join('');
 
@@ -789,10 +815,10 @@ function buildExportModal() {
         <header class="modal-head">
           <div>
             <div class="eyebrow">ROBLOX PIPELINE</div>
-            <h2 class="modal-title" id="export-modal-title">Export สำหรับ Roblox</h2>
-            <p class="modal-sub">โมเดลเข้าผ่าน 3D Importer · animation เข้าผ่าน Animation Editor</p>
+            <h2 class="modal-title" id="export-modal-title">Export for Roblox</h2>
+            <p class="modal-sub">Import models through Studio’s 3D Importer. Compatibility must be verified in the target app.</p>
           </div>
-          <button type="button" class="icon-btn" data-close-modal aria-label="ปิด">
+          <button type="button" class="icon-btn" data-close-modal aria-label="Close">
             <svg class="icon"><use href="#i-close"></use></svg>
           </button>
         </header>
@@ -803,11 +829,12 @@ function buildExportModal() {
             <article class="export-card recommended">
               <div class="export-card-head">
                 <span class="export-icon"><svg class="icon"><use href="#i-cube"></use></svg></span>
-                <div><h3>glTF 2.0</h3><span class="badge">แนะนำ</span></div>
+                <div><h3>glTF 2.0</h3><span class="badge">Recommended</span></div>
               </div>
-              <p>เก็บ geometry หลายวัตถุ วัสดุ และ normals ไว้ในไฟล์เดียว นำเข้า Roblox Studio ผ่าน 3D Importer</p>
+              <p>Geometry, materials and normals in one file. Check scale, materials and compatibility in Roblox Studio.</p>
               <div class="export-actions">
-                <button type="button" class="primary-btn" data-export="gltf" ${modelDisabled ? 'disabled' : ''}>haru-scene.gltf</button>
+                <button type="button" class="primary-btn" data-export="glb" ${modelDisabled ? 'disabled' : ''}>.GLB</button>
+                <button type="button" class="secondary-btn small" data-export="gltf" ${modelDisabled ? 'disabled' : ''}>.glTF</button>
               </div>
             </article>
 
@@ -816,7 +843,7 @@ function buildExportModal() {
                 <span class="export-icon"><svg class="icon"><use href="#i-cube"></use></svg></span>
                 <div><h3>Wavefront OBJ</h3></div>
               </div>
-              <p>geometry มาตรฐานสำหรับ importer อื่นหรือ pipeline ที่ต้องการ OBJ ดาวน์โหลด MTL แยกหากต้องการวัสดุ</p>
+              <p>Standard geometry format. Download MTL separately; material support varies by importer.</p>
               <div class="export-actions">
                 <button type="button" class="secondary-btn small" data-export="obj" ${modelDisabled ? 'disabled' : ''}>.OBJ</button>
                 <button type="button" class="secondary-btn small" data-export="mtl" ${modelDisabled ? 'disabled' : ''}>.MTL</button>
@@ -826,24 +853,20 @@ function buildExportModal() {
             <article class="export-card wide">
               <div class="export-card-head">
                 <span class="export-icon"><svg class="icon"><use href="#i-key"></use></svg></span>
-                <div><h3>Animation KeyframeSequence</h3></div>
+                <div><h3>Legacy animation data (experimental)</h3></div>
               </div>
-              <p>ไฟล์ .rbxmx สำหรับใส่ใน AnimSaves แล้วโหลดด้วย Animation Editor เลือก rig ให้ตรงกับที่ตั้งท่าไว้</p>
+              <p>Export legacy project clips as .rbxmx. Import and rig compatibility have not been verified; the old rig editor has been removed from the workspace.</p>
               ${animRows}
             </article>
           </div>
 
           <div class="howto">
-            <h3>วิธีนำเข้า</h3>
-            <ol>
-              <li>โมเดล: เปิด Studio → 3D Importer → เลือกไฟล์ .gltf หรือ .obj แล้วตรวจ scale/orientation</li>
-              <li>Animation: วางไฟล์ .rbxmx ใน AnimSaves ของ rig → เปิด Animation Editor → โหลด clip</li>
-              <li>ตรวจว่า rig เป็น R6/R15 ตรงกับ animation และบันทึกเป็นออบเจกต์ในเกม</li>
-            </ol>
+            <h3>Import guide</h3>
+            <ol><li>In Roblox Studio, open File → Import and select your .glb, .gltf or .obj file.</li><li>Review scale, orientation and warnings before importing.</li><li>Legacy animation and Rustudio compatibility have not been verified.</li></ol>
           </div>
         </div>
         <footer class="modal-footer">
-          <button type="button" class="secondary-btn" data-close-modal>ปิด</button>
+          <button type="button" class="secondary-btn" data-close-modal>Close</button>
         </footer>
       </section>
     </div>`;
@@ -859,54 +882,7 @@ function openExportModal() {
 function openHelpModal() {
   closeModal();
   state.modal = 'help';
-  refs.modalRoot.innerHTML = `
-    <div class="modal-backdrop" data-modal-backdrop>
-      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
-        <header class="modal-head">
-          <div>
-            <div class="eyebrow">HARU STUDIO v0.1</div>
-            <h2 class="modal-title" id="help-modal-title">วิธีใช้และขอบเขต</h2>
-            <p class="modal-sub">สตูดิโอ 3D บนมือถือสำหรับปั้นโมเดลและทำ animation ส่งเข้า Roblox</p>
-          </div>
-          <button type="button" class="icon-btn" data-close-modal aria-label="ปิด">
-            <svg class="icon"><use href="#i-close"></use></svg>
-          </button>
-        </header>
-        <div class="modal-body">
-          <div class="help-section">
-            <h3>เริ่มปั้น</h3>
-            <p>เลือกโหมด <strong>ปั้น</strong> แล้วเลือก brush จากแถบซ้าย ลากนิ้วบนผิวเพื่อปั้น ใช้สองนิ้วหมุน/ซูมกล้อง ระบบ Mirror X ช่วยปั้นสองข้างพร้อมกัน และปุ่ม Undo จะย้อนทีละ stroke</p>
-          </div>
-          <div class="help-section">
-            <h3>จัดโมเดล</h3>
-            <p>โหมด <strong>โมเดล</strong> ใช้เพิ่ม primitive, ย้าย/หมุน/ขยาย, เปลี่ยนสีและ material, ทำสำเนา หรือลบวัตถุ แต่ละวัตถุจะถูก bake เป็น world space ตอน export</p>
-          </div>
-          <div class="help-section">
-            <h3>ทำ animation</h3>
-            <p>เลือก R6 หรือ R15 แล้วเลือก bone จากรายการ ตั้งมุม X/Y/Z และกด <strong>+ Keyframe</strong> ที่ timeline เพื่อบันทึกท่า เลื่อนเวลาแล้วทำท่าถัดไป ระบบจะ interpolate ระหว่าง keyframe ให้</p>
-          </div>
-          <div class="help-section">
-            <h3>ส่งเข้า Roblox</h3>
-            <p>เปิด <strong>Export</strong> แล้วเลือก glTF สำหรับโมเดล หรือ .rbxmx สำหรับ animation โมเดลต้อง import ผ่าน 3D Importer ส่วน animation ต้องวางใน AnimSaves และโหลดผ่าน Animation Editor</p>
-          </div>
-          <div class="help-section">
-            <h3>ข้อจำกัด v0.1</h3>
-            <ul>
-              <li>ยังไม่มี texture painting, UV editor หรือ import โมเดลจากภายนอก</li>
-              <li>ยังไม่มี VFX, cloud save หรือระบบโปรเจกต์ถาวร — รีเฟรชหน้าแล้วงานในแท็บจะหาย</li>
-              <li>ไฟล์ animation ต้องใช้ rig ให้ตรงกับ R6/R15 และต้องตรวจท่าใน Roblox อีกครั้ง</li>
-              <li>mesh ที่เกิน 20,000 triangles ต่อชิ้นควรแบ่งก่อนใช้เป็น MeshPart</li>
-            </ul>
-          </div>
-          <div class="help-section">
-            <p class="help-note">v0.1 เน้นไปที่ pipeline ที่ตรวจสอบได้จริง: ปั้น → bake → export → import เข้า Roblox Studio โดยไม่สร้างไฟล์ปลอมที่ Studio เปิดไม่ได้</p>
-          </div>
-        </div>
-        <footer class="modal-footer">
-          <button type="button" class="secondary-btn" data-close-modal>เข้าใจแล้ว</button>
-        </footer>
-      </section>
-    </div>`;
+  refs.modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop><section class="modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title"><header class="modal-head"><div><div class="eyebrow">HARU STUDIO v0.4 PREVIEW</div><h2 class="modal-title" id="help-modal-title">Your workspace</h2></div><button type="button" class="icon-btn" data-close-modal aria-label="Close">✕</button></header><div class="modal-body"><div class="help-section"><h3>Create & sculpt</h3><p>Add a part or Sculpt Orb in the Model inspector. Select Sculpt and drag on the surface. Use two fingers to look or pinch to zoom, and drag three fingers to pan. Use the movement pad while looking to fly.</p></div><div class="help-section"><h3>Save projects</h3><p>Use Save in the toolbar or Haru's shortcut menu. Your project is saved on this device only. Clearing app data removes it.</p></div><div class="help-section"><h3>Roblox rig tools</h3><p>Generate a script for creating a base rig or a player's avatar in Roblox Studio. This does not import the avatar into Haru. The old approximate rig editor is not available in this preview.</p></div><div class="help-section"><h3>Export</h3><p>Export models as glTF or OBJ and check them in Roblox Studio. Studio and Rustudio compatibility has not been verified. Legacy animation export is experimental.</p></div><div class="help-section"><h3>Settings & assistant</h3><p>Choose a theme, control the assistant, and configure experimental local MCP in Settings.</p></div></div><footer class="modal-footer"><button type="button" class="secondary-btn" data-close-modal>Done</button></footer></section></div>`;
   refs.modalRoot.querySelector('[data-close-modal]')?.focus();
 }
 
@@ -937,6 +913,18 @@ function setupEventListeners() {
     button.addEventListener('click', () => setMode(button.dataset.mode));
   });
 
+  document.querySelectorAll('.transform-btn').forEach((button) => {
+    button.addEventListener('click', () => {
+      try { viewer.setTransformMode(button.dataset.transform); } catch (error) { showToast(error.message, 'error'); return; }
+      document.querySelectorAll('.transform-btn').forEach((item) => item.classList.toggle('is-active', item === button));
+      if (!viewer.selected && button.dataset.transform !== 'select') showToast('Select an object first');
+    });
+  });
+
+  $('group-selected').addEventListener('click', () => { try { viewer.createGroup([...groupSelection]); groupSelection.clear(); renderOutliner(); showToast('Group created. Select it to move or rotate together.'); } catch (error) { showToast(error.message, 'error'); } });
+  $('group-smaller').addEventListener('click', () => { try { viewer.scaleSelectedGroup(1 / 1.1); } catch (error) { showToast(error.message, 'error'); } });
+  $('group-larger').addEventListener('click', () => { try { viewer.scaleSelectedGroup(1.1); } catch (error) { showToast(error.message, 'error'); } });
+  $('ungroup-selected').addEventListener('click', () => { try { viewer.ungroupSelected(); renderOutliner(); showToast('Group separated'); } catch (error) { showToast(error.message, 'error'); } });
   refs.undo.addEventListener('click', () => viewer.undo());
   refs.redo.addEventListener('click', () => viewer.redo());
   refs.export.addEventListener('click', openExportModal);
@@ -957,19 +945,22 @@ function setupEventListeners() {
       const action = button.dataset.action;
       if (action === 'frame') viewer.frameSelected();
       if (action === 'duplicate') {
+        if (viewer.selectedGroup) { showToast('Select an individual part to copy', 'error'); return; }
         if (!viewer.selected) {
-          showToast('เลือกวัตถุก่อนทำสำเนา', 'error');
+          showToast('Select an object to duplicate', 'error');
           return;
         }
         viewer.duplicateSelected();
-        showToast('ทำสำเนาวัตถุแล้ว');
+        showToast('Object duplicated');
       }
       if (action === 'delete') {
+        if (viewer.selectedGroup) { showToast('Ungroup or select an individual part to delete', 'error'); return; }
         if (!viewer.selected) {
-          showToast('เลือกวัตถุก่อนลบ', 'error');
+          showToast('Select an object to delete', 'error');
           return;
         }
         const name = viewer.selected.name;
+        if (!confirm(`Delete ${name}? This cannot be undone.`)) return;
         viewer.deleteSelected();
         showToast(`ลบ ${name} แล้ว`);
       }
@@ -1097,7 +1088,7 @@ function setupEventListeners() {
     const exportButton = event.target.closest('[data-export]');
     if (exportButton) {
       const kind = exportButton.dataset.export;
-      if (kind === 'gltf' || kind === 'obj' || kind === 'mtl') exportModel(kind);
+      if (kind === 'glb' || kind === 'gltf' || kind === 'obj' || kind === 'mtl') exportModel(kind);
       if (kind === 'anim-r6') exportAnimation('R6');
       if (kind === 'anim-r15') exportAnimation('R15');
     }
@@ -1111,10 +1102,433 @@ function setupEventListeners() {
   });
 }
 
+// Only the native, authenticated loopback server calls this dispatcher.
+window.__haruMcpDispatch = (request) => processMcpMessage(request, {
+  getScene: () => ({ name: currentProjectName, objects: viewer.objects.map((object) => ({ id: object.userData.id, name: object.name, kind: object.userData.kind, position: object.position.toArray(), rotation: object.rotation.toArray().slice(0, 3), scale: object.scale.toArray() })), environment: viewer.environment }),
+  listParts: () => Object.entries(PRIMITIVES).map(([kind, value]) => ({ kind, label: value.label, category: value.category })),
+  addPart: (kind) => {
+    if (!Object.hasOwn(PRIMITIVES, kind)) throw new Error('Unknown part kind; call list_parts first.');
+    if (viewer.objects.length >= 500) throw new Error('Project object limit reached.');
+    if (document.querySelector('.project-home') || viewer.mode !== 'object') throw new Error('Open the editor in Model mode before modifying the project.');
+    const mesh = viewer.addPrimitive(kind);
+    showToast(`MCP added ${mesh.name}. Save your project to keep it.`);
+    return { id: mesh.userData.id, name: mesh.name, position: mesh.position.toArray(), saved: false };
+  },
+});
+
+const PROJECT_PREFIX = 'haru.project.v1.';
+let currentSlot = null;
+let currentProjectName = 'Untitled Project';
+let savedFingerprint = null;
+
+function projectFingerprint() {
+  return projectContentFingerprint(projectSnapshot());
+}
+function hasUnsavedChanges() {
+  try { return savedFingerprint === null || projectFingerprint() !== savedFingerprint; }
+  catch { return true; }
+}
+
+function projectSnapshot() {
+  return { version: 1, name: currentProjectName, updated: new Date().toISOString(),
+    environment: { ...viewer.environment }, groups: viewer.serializeGroups(), objects: viewer.serializeProject(), clips: [...state.clips.entries()], rigId: state.rigId };
+}
+function saveProject(preferredSlot = currentSlot) {
+  const slot = preferredSlot ?? Array.from({ length: 12 }, (_, i) => i).find((i) => !localStorage.getItem(PROJECT_PREFIX + i));
+  if (slot === undefined) throw new Error('All slots are full. Delete a slot first.');
+  const payload = projectSnapshot();
+  localStorage.setItem(PROJECT_PREFIX + slot, JSON.stringify(payload));
+  currentSlot = slot;
+  $('project-name').textContent = currentProjectName;
+  savedFingerprint = projectFingerprint();
+}
+
+function openSaveDialog(onSaved = () => {}, onCancel = () => {}) {
+  if (document.querySelector('.save-dialog-backdrop')) return;
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop save-dialog-backdrop';
+  backdrop.innerHTML = `<section class="modal save-dialog" role="dialog" aria-modal="true" aria-labelledby="save-title"><header class="modal-head"><div><div class="eyebrow">YOUR CREATIVE SPACE ✦</div><h2 class="modal-title" id="save-title">Save your project</h2><p class="modal-sub">Keep your work on this device, or create a separate save.</p></div><button type="button" class="icon-btn" data-save-cancel aria-label="Close">✕</button></header><form class="save-dialog-form"><label>Project name<input name="name" maxlength="80" autocomplete="off" required></label><label>Save destination<select name="slot"></select></label><p class="save-dialog-note">Projects are stored on this device. Make a backup before clearing app data or uninstalling.</p><p role="status" class="vfx-status"></p><div class="save-dialog-actions"><button class="secondary-btn" type="button" data-save-cancel>Cancel</button><button class="primary-btn" type="submit">Save project</button></div></form></section>`;
+  const input = backdrop.querySelector('[name="name"]');
+  const select = backdrop.querySelector('[name="slot"]');
+  input.value = currentProjectName;
+  const newOption = document.createElement('option'); newOption.value = 'new'; newOption.textContent = '＋ Create a new save'; select.append(newOption);
+  for (let slot = 0; slot < 12; slot++) {
+    const raw = localStorage.getItem(PROJECT_PREFIX + slot); if (!raw) continue;
+    let name = 'Unreadable project'; try { name = JSON.parse(raw).name || 'Untitled Project'; } catch {}
+    const option = document.createElement('option'); option.value = String(slot);
+    option.textContent = `Replace: ${name}${slot === currentSlot ? ' (current)' : ''}`; select.append(option);
+  }
+  if (currentSlot !== null && localStorage.getItem(PROJECT_PREFIX + currentSlot)) select.value = String(currentSlot);
+  const close = () => { backdrop.remove(); onCancel(); };
+  backdrop.querySelectorAll('[data-save-cancel]').forEach((button) => { button.onclick = close; });
+  backdrop.addEventListener('click', (event) => { if (event.target === backdrop) close(); });
+  backdrop.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.stopPropagation(); close(); } });
+  backdrop.querySelector('form').onsubmit = (event) => {
+    event.preventDefault();
+    const slot = select.value === 'new' ? null : Number(select.value);
+    if (slot !== null && !confirm('Replace the selected saved project? This cannot be undone.')) return;
+    const previousName = currentProjectName;
+    currentProjectName = input.value.trim().slice(0, 80) || 'Untitled Project';
+    try { saveProject(slot); backdrop.remove(); showToast('Project saved on this device'); onSaved(); }
+    catch (error) { currentProjectName = previousName; backdrop.querySelector('[role="status"]').textContent = `Could not save: ${error.message}`; }
+  };
+  document.body.append(backdrop);
+  // Avoid opening the keyboard until the user explicitly taps the name field.
+  select.focus({ preventScroll: true });
+}
+
+function confirmUnsaved(action) {
+  if (!hasUnsavedChanges()) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop save-dialog-backdrop';
+    backdrop.innerHTML = `<section class="modal save-dialog" role="dialog" aria-modal="true" aria-labelledby="unsaved-title"><header class="modal-head"><div><div class="eyebrow">LET'S KEEP YOUR WORK SAFE ✦</div><h2 class="modal-title" id="unsaved-title">Unsaved changes</h2><p class="modal-sub" data-unsaved-message></p></div></header><div class="save-dialog-form"><p class="save-dialog-note">Save your project first, continue without saving, or stay here.</p><div class="save-dialog-actions"><button class="secondary-btn" data-choice="cancel">Stay here</button><button class="secondary-btn" data-choice="discard">Continue without saving</button><button class="primary-btn" data-choice="save">Save first</button></div></div></section>`;
+    backdrop.querySelector('[data-unsaved-message]').textContent = action;
+    const finish = (value) => { backdrop.remove(); resolve(value); };
+    backdrop.querySelector('[data-choice="cancel"]').onclick = () => finish(false);
+    backdrop.querySelector('[data-choice="discard"]').onclick = () => finish(true);
+    backdrop.querySelector('[data-choice="save"]').onclick = () => { backdrop.remove(); openSaveDialog(() => resolve(true), () => resolve(false)); };
+    backdrop.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.stopPropagation(); finish(false); } });
+    document.body.append(backdrop);
+    backdrop.querySelector('[data-choice="cancel"]').focus({ preventScroll: true });
+  });
+}
+
+function openBackupDialog() {
+  const backdrop = document.createElement('div'); backdrop.className = 'modal-backdrop save-dialog-backdrop';
+  backdrop.innerHTML = `<section class="modal save-dialog" role="dialog" aria-modal="true" aria-labelledby="backup-title"><header class="modal-head"><div><div class="eyebrow">A SAFE COPY ✦</div><h2 class="modal-title" id="backup-title">Back up project</h2><p class="modal-sub">Save a .haru file you can open later.</p></div><button class="icon-btn" data-close aria-label="Close">✕</button></header><form class="save-dialog-form"><label>File name<input name="filename" maxlength="80" required></label><p class="save-dialog-note" data-project></p><p class="vfx-status" role="status"></p><div class="save-dialog-actions"><button class="secondary-btn" type="button" data-close>Cancel</button><button class="primary-btn" type="submit">Choose where to save</button></div></form></section>`;
+  backdrop.querySelector('[name="filename"]').value = currentProjectName;
+  backdrop.querySelector('[data-project]').textContent = `Backing up: ${currentProjectName}. This does not replace your saved project slot.`;
+  const close = () => backdrop.remove(); backdrop.querySelectorAll('[data-close]').forEach((b) => b.onclick = close);
+  backdrop.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.stopPropagation(); close(); } });
+  backdrop.querySelector('form').onsubmit = async (event) => {
+    event.preventDefault();
+    const button = backdrop.querySelector('[type="submit"]'); button.disabled = true;
+    try { await downloadText(`${safeName(backdrop.querySelector('[name="filename"]').value, 'haru-project')}.haru`, JSON.stringify(projectSnapshot()), 'application/json'); close(); showToast('Backup saved'); }
+    catch (error) { backdrop.querySelector('[role="status"]').textContent = `Backup not saved: ${error.message}`; button.disabled = false; }
+  };
+  document.body.append(backdrop); backdrop.querySelector('[data-close]').focus({ preventScroll: true });
+}
+
+function openLibrary(initial = false) {
+  if (document.querySelector('.library-overlay')) return;
+  const overlay = document.createElement('section');
+  overlay.className = 'library-overlay';
+  overlay.setAttribute('aria-label', 'Project library');
+  overlay.classList.add('project-home');
+  overlay.innerHTML = `<aside class="home-sidebar"><div class="home-brand"><img src="/haru-app-icon.png" alt=""><div><strong>haru<span>studio</span></strong><small>YOUR CREATIVE SPACE</small></div></div><div class="home-nav-label">WORKSPACE</div><button class="home-nav active" data-home="projects">▦ <span>Projects</span></button><button class="home-nav" data-home="settings">⚙ <span>Settings</span></button><div class="home-sidebar-bottom"><div class="home-status"><i></i> Ready to create</div><small>Haru Studio · v0.4 preview</small></div></aside>
+    <div class="home-content"><header class="home-top"><span>YOUR WORKSPACE <b>/</b> PROJECTS</span><div class="home-top-actions"><button class="home-icon" data-home="settings" aria-label="Settings">⚙</button><button class="home-avatar" data-home="assistant" aria-label="Show bunny assistant"><img src="/haru-bunny.png" alt=""></button></div></header><div class="home-body"><div class="home-hero"><div class="hero-copy"><div class="hero-badge"><i></i> YOUR SPACE TO CREATE</div><h1>Make something<br><em>wonderful.</em></h1><p>From the first shape to the final detail.<br>Everything starts with an idea.</p><div class="library-actions"><button class="library-button primary" data-library="new">＋ &nbsp;New project</button><button class="library-button" data-library="close">Open editor ↗</button></div></div><div class="hero-decoration"><div class="hero-orbit orbit-one"></div><div class="hero-orbit orbit-two"></div><div class="hero-sphere"></div><span class="hero-star">✦</span><img src="/haru-bunny.png" alt="Haru bunny mascot"></div></div><div class="projects-heading"><div><div class="overline">YOUR CREATIONS</div><h2>Recent projects <span data-project-count>0</span></h2></div><div class="library-actions"><button class="library-button" data-library="backup">↓ &nbsp;Backup</button><button class="library-button" data-library="restore">↑ &nbsp;Open backup</button><button class="library-button" data-library="save">↥ &nbsp;Save current</button></div><input type="file" data-library="file" accept=".haru,.json,application/json" hidden></div><p class="library-hint home-storage">Stored on this device only. Clearing app data deletes projects.</p><div class="library-grid"></div><div class="home-footer"><span>MADE FOR LITTLE BIG IDEAS ✦</span><span>LOCAL WORKSPACE</span></div></div></div>`;
+  document.body.appendChild(overlay);
+  const grid = overlay.querySelector('.library-grid');
+  const render = () => {
+    grid.replaceChildren();
+    for (let slot = 0; slot < 12; slot++) {
+      const raw = localStorage.getItem(PROJECT_PREFIX + slot);
+      if (!raw) continue;
+      let project;
+      try { project = JSON.parse(raw); } catch { project = { name: 'Unreadable project' }; }
+      const card = document.createElement('article'); card.className = 'slot-card';
+      const name = document.createElement('strong'); name.textContent = project.name || 'Untitled Project';
+      const date = document.createElement('small'); date.textContent = project.updated ? new Date(project.updated).toLocaleString() : 'Unknown date';
+      const controls = document.createElement('div'); controls.className = 'slot-buttons';
+      const open = document.createElement('button'); open.className = 'library-button'; open.textContent = 'Open';
+      open.onclick = async () => {
+        if (!(await confirmUnsaved('Opening another project will replace the current workspace.'))) return;
+        try {
+          project = parseProjectFile(raw);
+          viewer.restoreProject(project.objects, project.groups ?? []);
+          viewer.setEnvironment(project.environment);
+          state.clips = new Map(project.clips); ensureClip('R6'); ensureClip('R15');
+          state.rigId = project.rigId === 'R15' ? 'R15' : 'R6';
+          state.selectedBone = 'Head'; state.currentTime = 0; state.playing = false; state.poseDraft = null;
+          currentSlot = slot; currentProjectName = project.name || 'Untitled Project'; $('project-name').textContent = currentProjectName;
+          document.querySelectorAll('.rig-btn').forEach((button) => button.classList.toggle('is-active', button.dataset.rig === state.rigId));
+          setMode('object'); savedFingerprint = projectFingerprint(); overlay.remove();
+        } catch (error) { alert(`Could not open project: ${error.message}`); }
+      };
+      const remove = document.createElement('button'); remove.className = 'library-button'; remove.textContent = 'Delete';
+      remove.onclick = () => { if (confirm(`Delete ${project.name || 'this project'} from this device?`)) { localStorage.removeItem(PROJECT_PREFIX + slot); if (currentSlot === slot) currentSlot = null; render(); } };
+      controls.append(open, remove); card.append(name, date, controls); grid.append(card);
+    }
+    overlay.querySelector('[data-project-count]').textContent = String(grid.children.length);
+    if (!grid.children.length) {
+      const empty = document.createElement('div');
+      empty.className = 'home-empty';
+      empty.innerHTML = '<span class="home-empty-icon" aria-hidden="true">✧</span><div><strong>A little space for big ideas</strong><p>Your saved projects will be waiting here. Start a new one whenever you are ready.</p></div>';
+      grid.append(empty);
+    }
+  };
+  overlay.querySelectorAll('[data-home="settings"]').forEach((button) => { button.onclick = () => openSettings(); });
+  overlay.querySelector('[data-home="assistant"]').onclick = () => { setBunnyVisible(true); overlay.remove(); };
+  overlay.querySelector('[data-library="close"]').onclick = () => overlay.remove();
+  overlay.querySelector('[data-library="save"]').onclick = () => openSaveDialog(render);
+  overlay.querySelector('[data-library="backup"]').onclick = openBackupDialog;
+  const fileInput = overlay.querySelector('[data-library="file"]');
+  overlay.querySelector('[data-library="restore"]').onclick = () => fileInput.click();
+  fileInput.onchange = async () => {
+    const file = fileInput.files?.[0]; if (!file) return; fileInput.value = '';
+    try {
+      if (file.size > PROJECT_FILE_LIMIT) throw new Error('Project file is too large (32 MB maximum)');
+      const project = parseProjectFile(await file.text());
+      if (!confirm(`Open backup \"${file.name}\"?`)) return;
+      if (!(await confirmUnsaved('Opening this backup will replace the current workspace.'))) return;
+      // restoreProject parses every mesh before swapping the scene.
+      viewer.restoreProject(project.objects, project.groups ?? []);
+      viewer.setEnvironment(project.environment);
+      state.clips = new Map(project.clips); ensureClip('R6'); ensureClip('R15');
+      state.rigId = project.rigId === 'R15' ? 'R15' : 'R6';
+      state.selectedBone = 'Head'; state.currentTime = 0; state.playing = false; state.poseDraft = null;
+      currentSlot = null; currentProjectName = String(project.name || 'Imported Project').slice(0, 80); $('project-name').textContent = currentProjectName;
+      setMode('object'); savedFingerprint = null; overlay.remove(); showToast('Backup opened. Save it to a project slot.');
+    } catch (error) { alert(`Could not open backup: ${error.message}`); }
+  };
+  overlay.querySelector('[data-library="new"]').onclick = async () => {
+    if (!(await confirmUnsaved('Starting a new project will replace the current workspace.'))) return;
+    viewer.restoreProject([]); viewer.setEnvironment(); state.clips = new Map(); ensureClip('R6'); ensureClip('R15');
+    currentSlot = null; currentProjectName = 'Untitled Project'; $('project-name').textContent = currentProjectName;
+    state.rigId = 'R6'; state.selectedBone = 'Head'; state.currentTime = 0; state.playing = false; state.poseDraft = null;
+    document.querySelectorAll('.rig-btn').forEach((button) => button.classList.toggle('is-active', button.dataset.rig === state.rigId));
+    setMode('object'); savedFingerprint = projectFingerprint(); overlay.remove();
+  };
+  render();
+}
+
+const SETTINGS_KEY = 'haru.settings.v1';
+function getSettings() {
+  try { return { theme: 'rose', bunny: true, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; }
+  catch { return { theme: 'rose', bunny: true }; }
+}
+function updateSettings(patch) {
+  const settings = { ...getSettings(), ...patch };
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  applySettings(settings);
+}
+function applySettings(settings = getSettings()) {
+  document.documentElement.dataset.theme = ['rose', 'lavender', 'ocean'].includes(settings.theme) ? settings.theme : 'rose';
+  const bunny = $('haru-assistant'); if (bunny) bunny.hidden = !settings.bunny;
+}
+function setBunnyVisible(visible) { updateSettings({ bunny: visible }); }
+
+function openSettings() {
+  if (document.querySelector('.settings-screen')) return;
+  const overlay = document.createElement('section'); overlay.className = 'settings-screen';
+  overlay.innerHTML = `<div class="settings-card"><div class="settings-head"><div><div class="overline">MAKE IT YOURS</div><h1>Settings</h1><p>Customize your creative space.</p></div><button class="home-icon" data-setting="close" aria-label="Close settings">✕</button></div><div class="settings-section"><div><h2>Color theme</h2><p>Choose an accent for your workspace.</p></div><div class="theme-choices"><button data-theme-choice="rose"><i></i>Rose</button><button data-theme-choice="lavender"><i></i>Lavender</button><button data-theme-choice="ocean"><i></i>Ocean</button></div></div><div class="settings-section setting-inline"><div><h2>Haru assistant</h2><p>Show the bunny in your workspace. Tap or hold for shortcuts.</p></div><button class="library-button" data-setting="bunny"></button></div><div class="settings-section mcp-settings"><div><div class="settings-title-row"><h2>MCP connections</h2><span class="coming-soon">EXPERIMENTAL</span></div><p>Allow a local MCP client to read this project and add parts while the app is open. Only enable for clients you trust.</p><p>Local device only. A client on another device needs a secure tunnel or USB port forwarding; cloud AI services cannot reach this local address directly.</p></div><label>Server address<input data-mcp-url readonly></label><label>Access token<input data-mcp-token type="password" readonly autocomplete="off"></label><div class="library-actions"><button class="library-button primary" data-mcp-start>Start server</button><button class="library-button" data-mcp-stop>Stop</button><button class="library-button" data-mcp-show>Show token</button><button class="library-button" data-mcp-copy>Copy token</button><button class="library-button" data-mcp-token-reset>New token</button><button class="library-button" data-mcp-url-reset>New address</button></div><p data-mcp-status role="status">Checking availability…</p></div><div class="settings-section"><h2>Project storage</h2><p>Projects are saved manually on this device. Clearing browser or app data removes them.</p></div></div>`;
+  document.body.appendChild(overlay);
+  const refresh = () => {
+    const settings = getSettings();
+    overlay.querySelector('[data-setting="bunny"]').textContent = settings.bunny ? 'Hide assistant' : 'Show assistant';
+    overlay.querySelectorAll('[data-theme-choice]').forEach((b) => b.classList.toggle('selected', b.dataset.themeChoice === settings.theme));
+  };
+  overlay.querySelector('[data-setting="close"]').onclick = () => overlay.remove();
+  overlay.querySelector('[data-setting="bunny"]').onclick = () => { setBunnyVisible(!getSettings().bunny); refresh(); };
+  overlay.querySelectorAll('[data-theme-choice]').forEach((b) => b.onclick = () => { updateSettings({ theme: b.dataset.themeChoice }); refresh(); });
+  const mcpSection = overlay.querySelector('.mcp-settings');
+  const statusText = mcpSection.querySelector('[data-mcp-status]');
+  const updateMcp = (status) => {
+    mcpSection.querySelector('[data-mcp-url]').value = status.url;
+    mcpSection.querySelector('[data-mcp-token]').value = status.token;
+    statusText.textContent = status.running ? 'Running on this device only. Server stops when the app leaves the foreground.' : 'Stopped. Existing address and token are kept until you reset them.';
+  };
+  const reportMcp = (error) => { statusText.textContent = `MCP error: ${error.message || error}`; };
+  if (Capacitor.getPlatform() !== 'android') {
+    statusText.textContent = 'Experimental MCP server is only available in the Android app.';
+    mcpSection.querySelectorAll('button').forEach((button) => { button.disabled = true; });
+  } else {
+    HaruMcp.getStatus().then(updateMcp).catch(reportMcp);
+    mcpSection.querySelector('[data-mcp-start]').onclick = async () => {
+      if (!confirm('Start a local MCP server? Anyone with your token and access to this device connection can read the project and add parts.')) return;
+      try { updateMcp(await HaruMcp.start()); } catch (error) { reportMcp(error); }
+    };
+    mcpSection.querySelector('[data-mcp-stop]').onclick = async () => { try { updateMcp(await HaruMcp.stop()); } catch (error) { reportMcp(error); } };
+    mcpSection.querySelector('[data-mcp-token-reset]').onclick = async () => {
+      if (!confirm('Generate a new token? Existing clients will stop working.')) return;
+      try { updateMcp(await HaruMcp.rotateToken()); } catch (error) { reportMcp(error); }
+    };
+    mcpSection.querySelector('[data-mcp-url-reset]').onclick = async () => {
+      if (!confirm('Generate a new local address? Existing clients will need to reconnect.')) return;
+      try { updateMcp(await HaruMcp.rotateAddress()); } catch (error) { reportMcp(error); }
+    };
+    mcpSection.querySelector('[data-mcp-show]').onclick = (event) => {
+      const field = mcpSection.querySelector('[data-mcp-token]');
+      field.type = field.type === 'password' ? 'text' : 'password';
+      event.currentTarget.textContent = field.type === 'password' ? 'Show token' : 'Hide token';
+    };
+    mcpSection.querySelector('[data-mcp-copy]').onclick = async () => {
+      try { await navigator.clipboard.writeText(mcpSection.querySelector('[data-mcp-token]').value); statusText.textContent = 'Token copied. Keep it private.'; }
+      catch { statusText.textContent = 'Could not copy. Show and copy the token manually.'; }
+    };
+  }
+  refresh();
+}
+function initBunny() {
+  const shell = document.createElement('div'); shell.id = 'haru-assistant'; shell.className = 'bunny-assistant';
+  shell.innerHTML = `<div class="bunny-menu" hidden><div class="bunny-menu-title">Hi, I'm Haru <span>✦</span></div><p>What shall we make?</p><button data-bunny="save">↥ &nbsp; Save project</button><button data-bunny="sculpt">◉ &nbsp; Add sculpt orb</button><button data-bunny="frame">⌾ &nbsp; Frame selection</button><button data-bunny="rig">◇ &nbsp; Roblox rig tools</button><button data-bunny="hide">× &nbsp; Hide assistant</button></div><button class="bunny-trigger" type="button" aria-label="Open Haru assistant shortcuts" aria-expanded="false"><img src="/haru-bunny.png" alt=""><span class="bunny-online"></span></button>`;
+  document.body.appendChild(shell); const trigger = shell.querySelector('.bunny-trigger'); const menu = shell.querySelector('.bunny-menu');
+  const face = trigger.querySelector('img');
+  // Preload all expressions so a tap never waits for the image to download.
+  ['/haru-bunny-happy.png', '/haru-bunny-curious.png'].forEach((src) => { const image = new Image(); image.src = src; });
+  let timer = null, faceTimer = null, openedByHold = false;
+  const expression = (name) => { face.src = name === 'happy' ? '/haru-bunny-happy.png' : name === 'curious' ? '/haru-bunny-curious.png' : '/haru-bunny.png'; };
+  const react = (name, duration = 1600) => {
+    clearTimeout(faceTimer); expression(name); shell.classList.remove('bunny-react');
+    void shell.offsetWidth; shell.classList.add('bunny-react');
+    faceTimer = setTimeout(() => expression(menu.hidden ? 'neutral' : 'curious'), duration);
+  };
+  const showMenu = () => { menu.hidden = false; trigger.setAttribute('aria-expanded', 'true'); expression('curious'); };
+  const hideMenu = () => { menu.hidden = true; trigger.setAttribute('aria-expanded', 'false'); expression('neutral'); };
+  trigger.addEventListener('pointerdown', () => { openedByHold = false; react('happy', 650); timer = setTimeout(() => { openedByHold = true; showMenu(); }, 500); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((event) => trigger.addEventListener(event, () => clearTimeout(timer)));
+  trigger.addEventListener('click', () => { if (openedByHold) return; if (menu.hidden) showMenu(); else hideMenu(); });
+  trigger.addEventListener('keydown', (event) => { if (event.key === 'Escape') hideMenu(); });
+  shell.querySelectorAll('[data-bunny]').forEach((button) => button.onclick = () => {
+    hideMenu();
+    if (button.dataset.bunny === 'hide') { setBunnyVisible(false); return; }
+    if (button.dataset.bunny === 'frame') { viewer.frameSelected(); react('happy'); }
+    if (button.dataset.bunny === 'rig') { openAvatarTools(); react('curious'); }
+    if (button.dataset.bunny === 'sculpt') { viewer.addPrimitive('sculptOrb'); setMode('sculpt'); react('happy'); }
+    if (button.dataset.bunny === 'save') openSaveDialog(() => react('happy'));
+  });
+  applySettings();
+}
+
+function openAvatarTools() {
+  const overlay = document.createElement('section'); overlay.className = 'library-overlay';
+  overlay.innerHTML = `<aside class="library-sidebar"><div class="library-logo"><span>●</span> HARU<br>STUDIO</div><p>ROBLOX AVATAR</p></aside><div class="library-main"><div class="library-heading"><div><h1>Roblox avatar</h1><p class="library-hint">Generate a standard R6 or R15 base rig in Roblox Studio, or enter a player username / ID to request their appearance.</p></div><button class="library-button" data-action="close">Back to editor</button></div><div class="vfx-form"><label>Username or user ID (optional)<input name="identifier" type="text" placeholder="Leave empty for a base rig" maxlength="20"></label><label>Rig type<select name="rig"><option>R15</option><option>R6</option></select></label></div><p class="library-hint">Export or copy the script, then run it in the Roblox Studio Command Bar. Network access and avatar asset permissions are required. This does not import the avatar into Haru Studio or Rustudio.</p><div class="library-actions"><button class="library-button primary" data-action="download">Export .lua</button><button class="library-button" data-action="copy">Copy script</button></div><p class="library-hint" role="status"></p></div>`;
+  document.body.appendChild(overlay);
+  const command = () => buildAvatarCommand(overlay.querySelector('[name="identifier"]').value, overlay.querySelector('[name="rig"]').value);
+  const status = overlay.querySelector('[role="status"]');
+  overlay.querySelector('[data-action="close"]').onclick = () => overlay.remove();
+  overlay.querySelector('[data-action="download"]').onclick = async () => { try { await downloadText('haru-avatar.lua', command(), 'text/plain'); status.textContent = 'Script ready. Paste it into the Roblox Studio Command Bar.'; } catch (e) { status.textContent = e.message; } };
+  overlay.querySelector('[data-action="copy"]').onclick = async () => { try { await navigator.clipboard.writeText(command()); status.textContent = 'Copied. Paste it into the Roblox Studio Command Bar.'; } catch (e) { status.textContent = `Copy failed: ${e.message}. Use Export instead.`; } };
+}
+
+function openEnvironment() {
+  const existing = document.querySelector('.environment-drawer');
+  if (existing) { existing.remove(); return; }
+  const panel = document.createElement('section');
+  panel.className = 'vfx-drawer environment-drawer';
+  panel.setAttribute('aria-label', 'Project lighting');
+  panel.innerHTML = `<header class="vfx-drawer-head"><div><span class="overline">YOUR PROJECT ✦</span><h2>Lighting & atmosphere</h2></div><button class="home-icon" data-env-close aria-label="Close lighting">✕</button></header>
+  <div class="vfx-drawer-body"><p class="library-hint">Set the mood of your scene. Save your project to keep these settings. Lighting is a Haru preview and is not included in model exports.</p>
+  <div class="vfx-form vfx-compact"><label>Time of day <output data-time></output><input name="time" type="range" min="0" max="24" step="0.25"></label><label>Brightness<input name="brightness" type="range" min="0" max="3" step="0.05"></label>
+  <label>Exposure<input name="exposure" type="range" min="0.1" max="3" step="0.05"></label><label>Ambient light<input name="ambient" type="range" min="0" max="3" step="0.05"></label>
+  <label>Shadows<input name="shadowsEnabled" type="checkbox"></label><label>Shadow strength<input name="shadowStrength" type="range" min="0" max="1" step="0.05"></label><label>Shadow quality<select name="shadowQuality"><option value="512">Low · faster</option><option value="1024">Medium</option><option value="2048">High · slower</option></select></label>
+  <label>Light color<input name="lightColor" type="color"></label><label>Sky color<input name="skyColor" type="color"></label><label>Fog color<input name="fogColor" type="color"></label><label>Fog<input name="fogEnabled" type="checkbox"></label><label>Fog start<input name="fogNear" type="number" min="0" max="500"></label><label>Fog end<input name="fogFar" type="number" min="1" max="1000"></label></div>
+  <div class="vfx-actions"><button class="library-button" data-env-reset>Reset to daylight</button></div><p class="vfx-status" role="status"></p></div>`;
+  document.body.appendChild(panel);
+  const fill = () => {
+    for (const el of panel.querySelectorAll('input, select')) {
+      if (el.type === 'checkbox') el.checked = viewer.environment[el.name];
+      else el.value = viewer.environment[el.name];
+    }
+    const hour = viewer.environment.time;
+    panel.querySelector('[data-time]').textContent = `${String(Math.floor(hour % 24)).padStart(2, '0')}:${String(Math.round((hour % 1) * 60)).padStart(2, '0')}`;
+  };
+  panel.addEventListener('input', (event) => {
+    const input = event.target; if (!input.name) return;
+    const value = input.type === 'checkbox' ? input.checked : input.type === 'color' ? input.value : Number(input.value);
+    try { viewer.setEnvironment({ ...viewer.environment, [input.name]: value }); panel.querySelector('[role="status"]').textContent = ''; if (input.name === 'time') fill(); }
+    catch (error) { panel.querySelector('[role="status"]').textContent = error.message; }
+  });
+  panel.querySelector('[data-env-close]').onclick = () => panel.remove();
+  panel.querySelector('[data-env-reset]').onclick = () => { viewer.setEnvironment(DEFAULT_ENVIRONMENT); fill(); };
+  fill();
+}
+
+function refreshVfxSelection() {
+  const panel = document.querySelector('.particle-drawer');
+  if (!panel) return;
+  const selected = viewer.selectedGroup ? null : viewer.selected;
+  panel.querySelector('[data-vfx="target"]').textContent = selected ? selected.name : 'No part selected';
+  panel.querySelector('[data-vfx="target-state"]').textContent = selected
+    ? (selected.userData.particleEffect ? 'Particle effect attached' : 'Ready to add an effect')
+    : 'Tap a part in the scene, or create a block below.';
+  panel.querySelectorAll('[data-vfx-needs-part]').forEach((button) => { button.disabled = !selected; });
+  const effect = selected?.userData.particleEffect || { rate: 30, lifetime: 2, speed: 5, size: 1, transparency: 0, spread: 0, accelerationY: 0, color: '#ff80aa', texture: '' };
+  for (const input of panel.querySelectorAll('[data-vfx-field]')) input.value = effect[input.name] ?? (input.name === 'texture' ? '' : 0);
+  panel.querySelector('[data-vfx="status"]').textContent = '';
+}
+
+function openVfx() {
+  const existing = document.querySelector('.particle-drawer');
+  if (existing) { existing.remove(); return; }
+  const panel = document.createElement('section');
+  panel.className = 'vfx-drawer particle-drawer';
+  panel.setAttribute('aria-label', 'Particle effects');
+  panel.innerHTML = `<header class="vfx-drawer-head"><div><span class="overline">CREATE SOMETHING MAGICAL ✦</span><h2>Particle effects</h2></div><button class="home-icon" data-vfx="close" aria-label="Close effects">✕</button></header>
+    <div class="vfx-drawer-body"><div class="vfx-target-card"><span>01 &nbsp; SELECT A PART</span><strong data-vfx="target"></strong><p data-vfx="target-state"></p><button class="library-button" data-vfx="block">＋ Create block</button></div>
+    <div class="vfx-step">02 &nbsp; CUSTOMIZE YOUR PARTICLES</div><div class="vfx-form vfx-compact">
+      <label>Rate / second<input data-vfx-field name="rate" type="number" min="0" max="400" step="1"></label>
+      <label>Lifetime · seconds<input data-vfx-field name="lifetime" type="number" min="0.01" max="20" step="0.1"></label>
+      <label>Speed<input data-vfx-field name="speed" type="number" min="0" max="1000" step="0.1"></label>
+      <label>Size<input data-vfx-field name="size" type="number" min="0" max="100" step="0.1"></label>
+      <label>Transparency<input data-vfx-field name="transparency" type="number" min="0" max="1" step="0.05"></label>
+      <label>Spread · degrees<input data-vfx-field name="spread" type="number" min="0" max="180" step="1"></label>
+      <label>Vertical acceleration<input data-vfx-field name="accelerationY" type="number" min="-1000" max="1000" step="0.1"></label>
+      <label>Color<input data-vfx-field name="color" type="color"></label>
+      <label>Roblox texture ID · optional<input data-vfx-field name="texture" inputmode="numeric" placeholder="Default texture"></label></div>
+    <div class="vfx-actions"><button class="library-button primary" data-vfx="apply" data-vfx-needs-part>✦ Add / update effect</button><button class="library-button" data-vfx="remove" data-vfx-needs-part>Remove</button></div>
+    <p class="library-hint">The dots are an approximate preview. One effect per part. Texture is not shown in the preview. Save your project to keep the settings.</p>
+    <div class="vfx-step">03 &nbsp; USE IN ROBLOX STUDIO</div><p class="library-hint">GLB and OBJ contain the model only, not particles. Select the corresponding part in Roblox Studio and run this script in the Command Bar.</p>
+    <div class="vfx-actions"><button class="library-button" data-vfx="download" data-vfx-needs-part>Export .lua</button><button class="library-button" data-vfx="copy" data-vfx-needs-part>Copy script</button></div><p class="vfx-status" data-vfx="status" role="status"></p></div>`;
+  document.body.appendChild(panel);
+  const values = () => Object.fromEntries([...panel.querySelectorAll('[data-vfx-field]')].map((input) => [input.name, input.value]));
+  const status = panel.querySelector('[data-vfx="status"]');
+  panel.querySelector('[data-vfx="close"]').onclick = () => panel.remove();
+  panel.querySelector('[data-vfx="block"]').onclick = () => { setMode('object'); viewer.addPrimitive('box'); };
+  panel.querySelector('[data-vfx="apply"]').onclick = () => { try { viewer.setParticleEffect(viewer.selected, values()); refreshVfxSelection(); status.textContent = 'Effect added. Remember to save your project.'; } catch (e) { status.textContent = e.message; } };
+  panel.querySelector('[data-vfx="remove"]').onclick = () => { viewer.setParticleEffect(viewer.selected, null); refreshVfxSelection(); status.textContent = 'Effect removed. Remember to save your project.'; };
+  const command = () => { const effect = viewer.selected?.userData.particleEffect; if (!effect) throw new Error('Add an effect to this part first.'); return buildParticleCommand(effect); };
+  panel.querySelector('[data-vfx="download"]').onclick = async () => { try { await downloadText('haru-particles.lua', command(), 'text/plain'); status.textContent = 'Script saved. Select the corresponding part in Roblox Studio before running it.'; } catch (e) { status.textContent = e.message; } };
+  panel.querySelector('[data-vfx="copy"]').onclick = async () => { try { await navigator.clipboard.writeText(command()); status.textContent = 'Copied. Select the corresponding part in Roblox Studio before running it.'; } catch (e) { status.textContent = `Copy failed: ${e.message}`; } };
+  refreshVfxSelection();
+}
+
+function renderShapeLibrary() {
+  refs.addGrid.replaceChildren();
+  let group = '';
+  for (const [id, primitive] of Object.entries(PRIMITIVES)) {
+    if (primitive.category !== group) {
+      group = primitive.category;
+      const heading = document.createElement('div'); heading.className = 'add-category'; heading.textContent = group;
+      refs.addGrid.append(heading);
+    }
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'add-btn'; button.dataset.add = id;
+    const icon = document.createElement('span'); icon.className = 'shape-icon'; icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = ({ 'Sculpt bases': '◉', Parts: '▣', Geometric: '◇', Curves: '◌', Surfaces: '▱' })[group] || '◇';
+    const label = document.createElement('span'); label.textContent = primitive.label;
+    button.append(icon, label); refs.addGrid.append(button);
+  }
+}
+
+function setupMovementPad() {
+  const pad = $('movement-pad'); const thumb = pad.querySelector('.movement-thumb'); let activeId = null;
+  const reset = () => { activeId = null; viewer.setMoveInput(0, 0); thumb.style.transform = 'translate(-50%, -50%)'; };
+  const update = (event) => {
+    const rect = pad.getBoundingClientRect(); const radius = Math.max(1, rect.width * .32);
+    let x = (event.clientX - (rect.left + rect.width / 2)) / radius;
+    let y = (event.clientY - (rect.top + rect.height / 2)) / radius;
+    const magnitude = Math.hypot(x, y); if (magnitude > 1) { x /= magnitude; y /= magnitude; }
+    if (magnitude < .08) { x = 0; y = 0; }
+    viewer.setMoveInput(x, y);
+    thumb.style.transform = `translate(calc(-50% + ${x * radius}px), calc(-50% + ${y * radius}px))`;
+  };
+  pad.addEventListener('pointerdown', (event) => {
+    if (activeId !== null) return;
+    event.preventDefault(); activeId = event.pointerId; pad.setPointerCapture(event.pointerId); update(event);
+  });
+  pad.addEventListener('pointermove', (event) => { if (event.pointerId === activeId) { event.preventDefault(); update(event); } });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((type) => pad.addEventListener(type, (event) => { if (event.pointerId === activeId) reset(); }));
+  window.addEventListener('blur', reset);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) reset(); });
+}
+
 function initialize() {
   ensureClip('R6');
   ensureClip('R15');
+  renderShapeLibrary();
   setupEventListeners();
+  setupMovementPad();
   toggleSymmetry(true);
   setBrush('clay');
   syncBrushControls();
@@ -1122,9 +1536,20 @@ function initialize() {
     button.classList.toggle('is-active', button.dataset.rig === state.rigId);
   });
   setMode('object');
-  viewer.addPrimitive('sculptOrb');
   renderSceneStats(viewer.getStats());
   renderOutliner();
+  const goToProjects = async () => { if (await confirmUnsaved('Return to Projects? Your current workspace will remain open until you start or open another project.')) openLibrary(); };
+  $('projects-btn').addEventListener('click', goToProjects);
+  $('mobile-projects-btn').addEventListener('click', goToProjects);
+  $('vfx-btn').addEventListener('click', openVfx);
+  $('environment-btn').addEventListener('click', openEnvironment);
+  $('avatar-btn').addEventListener('click', openAvatarTools);
+  $('rig-tools-btn').addEventListener('click', openAvatarTools);
+  $('settings-btn').addEventListener('click', openSettings);
+  $('quick-save-btn').addEventListener('click', () => openSaveDialog());
+  initBunny();
+  savedFingerprint = projectFingerprint();
+  openLibrary(true);
 }
 
 initialize();
