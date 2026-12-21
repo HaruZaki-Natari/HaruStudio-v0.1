@@ -1,7 +1,10 @@
 import * as THREE from 'three';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { applyBrushInPlace } from '../lib/sculpt.js';
 import { RigView } from './rig-view.js';
 import { PRIMITIVES } from '../lib/primitives.js';
+import { buildParticleCommand } from '../lib/vfx.js';
+import { validateEnvironment } from '../lib/environment.js';
 
 const ACCENT = 0xff7aa8;
 
@@ -51,6 +54,7 @@ export class Viewer {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.className = 'viewport-canvas';
     this.renderer.domElement.setAttribute('aria-label', '3D viewport');
     this.renderer.domElement.style.touchAction = 'none';
@@ -64,8 +68,10 @@ export class Viewer {
     this.rigView.setVisible(false);
 
     this.setupScene();
+    this.setEnvironment();
     this.setupSelection();
     this.setupRing();
+    this.setupTransformControls();
     this.bindInput();
     this.resize();
     this.orbit.distance = this.camera.aspect < 0.8 ? 9.3 : 7.2;
@@ -80,22 +86,32 @@ export class Viewer {
   setupScene() {
     const hemi = new THREE.HemisphereLight(0xb8caff, 0x241820, 1.55);
     this.scene.add(hemi);
+    this.environmentHemi = hemi;
 
     const key = new THREE.DirectionalLight(0xffe1d6, 2.7);
     key.position.set(4.5, 8, 5.5);
     this.scene.add(key);
+    this.environmentKey = key;
+    key.castShadow = true;
+    key.shadow.camera.left = -20; key.shadow.camera.right = 20;
+    key.shadow.camera.top = 20; key.shadow.camera.bottom = -20;
+    key.shadow.camera.near = .5; key.shadow.camera.far = 80;
+    key.shadow.bias = -0.0003; key.shadow.normalBias = .025;
+    this.scene.add(key.target);
 
     const fill = new THREE.DirectionalLight(0x7d9dff, 1.35);
     fill.position.set(-5.5, 3.5, -3.5);
     this.scene.add(fill);
+    this.environmentFill = fill;
 
     const rim = new THREE.DirectionalLight(0xff7aa8, 1.1);
     rim.position.set(-1, 4.5, -7);
     this.scene.add(rim);
+    this.environmentRim = rim;
 
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(90, 90),
-      new THREE.MeshStandardMaterial({ color: 0x0a0b10, roughness: 0.96, metalness: 0.02 }),
+      new THREE.MeshStandardMaterial({ color: 0x626572, roughness: 0.96, metalness: 0.02 }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.002;
@@ -108,6 +124,41 @@ export class Viewer {
     grid.material.opacity = 0.58;
     this.scene.add(grid);
 
+  }
+
+  setEnvironment(settings) {
+    const env = validateEnvironment(settings);
+    this.environment = env;
+    const sunAngle = (env.time - 6) / 24 * Math.PI * 2;
+    const day = Math.max(0, Math.sin(sunAngle));
+    const twilight = Math.max(0, 1 - Math.abs(Math.sin(sunAngle)) * 4);
+    const sky = new THREE.Color(env.skyColor).multiplyScalar(0.14 + 0.86 * day);
+    if (twilight > 0) sky.lerp(new THREE.Color('#b56870'), twilight * .38);
+    this.scene.background = sky;
+    this.scene.fog = env.fogEnabled ? new THREE.Fog(env.fogColor, env.fogNear, env.fogFar) : null;
+    this.environmentKey.color.set(env.lightColor);
+    this.environmentKey.intensity = env.brightness * (0.15 + 2.2 * day);
+    this.sunDirection = new THREE.Vector3(Math.cos(sunAngle) * 22, Math.max(.12, Math.sin(sunAngle)) * 22, 11);
+    this.updateSunPosition();
+    this.renderer.toneMappingExposure = env.exposure;
+    this.renderer.shadowMap.enabled = env.shadowsEnabled;
+    this.environmentKey.castShadow = env.shadowsEnabled;
+    this.environmentKey.shadow.intensity = env.shadowStrength;
+    const mapSize = this.environmentKey.shadow.mapSize;
+    if (mapSize.x !== env.shadowQuality) {
+      mapSize.set(env.shadowQuality, env.shadowQuality);
+      if (this.environmentKey.shadow.map) { this.environmentKey.shadow.map.dispose(); this.environmentKey.shadow.map = null; }
+    }
+    this.environmentHemi.intensity = env.brightness * env.ambient * (0.45 + 1.1 * day);
+    this.environmentFill.intensity = env.brightness * (.35 + .65 * day);
+    this.environmentRim.intensity = env.brightness * .3;
+  }
+
+  updateSunPosition() {
+    if (!this.environmentKey || !this.sunDirection) return;
+    this.environmentKey.target.position.copy(this.orbit.target);
+    this.environmentKey.target.updateMatrixWorld();
+    this.environmentKey.position.copy(this.orbit.target).add(this.sunDirection);
   }
 
   setupSelection() {
@@ -134,6 +185,66 @@ export class Viewer {
     this.ring.renderOrder = 12;
     this.ring.visible = false;
     this.scene.add(this.ring);
+  }
+
+  setupTransformControls() {
+    // Feed pointer events ourselves so gizmos do not steal sculpt or multi-touch gestures.
+    this.transformControls = new TransformControls(this.camera);
+    this.transformControls.setSize(0.9);
+    this.transformMode = 'select';
+    this.transformPointer = null;
+    this.scene.add(this.transformControls.getHelper());
+    this.transformControls.addEventListener('mouseDown', () => {
+      this.transformBefore = this.captureTransform(this.selected);
+    });
+    this.transformControls.addEventListener('objectChange', () => {
+      this.updateSelectionBox();
+      this.callbacks.onSelectionChange?.(this.getSelectionInfo());
+    });
+    this.transformControls.addEventListener('mouseUp', () => {
+      const before = this.transformBefore;
+      this.transformBefore = null;
+      if (!before || !this.selected) return;
+      const after = this.captureTransform(this.selected);
+      if (JSON.stringify(before) !== JSON.stringify(after)) {
+        this.history.push({ kind: 'transform', mesh: this.selected, before, after });
+        if (this.history.length > this.historyLimit) this.history.shift();
+        this.redoHistory = [];
+        this.callbacks.onHistoryChange?.(this.canUndo(), this.canRedo());
+        this.callbacks.onSceneChange?.(this.getStats());
+      }
+    });
+  }
+
+  captureTransform(mesh) {
+    return mesh ? { position: mesh.position.toArray(), quaternion: mesh.quaternion.toArray(), scale: mesh.scale.toArray() } : null;
+  }
+
+  applyTransform(mesh, transform) {
+    mesh.position.fromArray(transform.position);
+    mesh.quaternion.fromArray(transform.quaternion);
+    mesh.scale.fromArray(transform.scale);
+    mesh.updateMatrixWorld(true);
+    if (this.selected === mesh) this.callbacks.onSelectionChange?.(this.getSelectionInfo());
+  }
+
+  setTransformMode(mode) {
+    if (!['select', 'translate', 'rotate', 'scale'].includes(mode)) throw new Error('Invalid transform mode');
+    this.transformMode = mode;
+    this.syncTransformControls();
+  }
+
+  syncTransformControls() {
+    if (!this.transformControls) return;
+    if (this.mode === 'object' && this.selected && this.transformMode !== 'select') {
+      this.transformControls.setMode(this.transformMode);
+      this.transformControls.attach(this.selected);
+    } else this.transformControls.detach();
+  }
+
+  transformPointerPosition(event, button) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return { x: (event.clientX - rect.left) / rect.width * 2 - 1, y: -(event.clientY - rect.top) / rect.height * 2 + 1, button };
   }
 
   bindInput() {
@@ -169,6 +280,7 @@ export class Viewer {
     this.frameHandle = requestAnimationFrame(() => this.animate());
     const dt = Math.min(0.05, this.clock.getDelta());
     this.updateMovement(dt);
+    this.updateParticlePreviews(dt);
     this.callbacks.onFrame?.(dt);
     this.renderer.render(this.scene, this.camera);
   }
@@ -182,6 +294,7 @@ export class Viewer {
       this.orbit.target.z + this.orbit.distance * cp * Math.cos(this.orbit.yaw),
     );
     this.camera.lookAt(this.orbit.target);
+    this.updateSunPosition();
   }
 
   frameBox(box, padding = 1.2) {
@@ -217,6 +330,7 @@ export class Viewer {
   setMode(mode) {
     const wasAnimate = this.mode === 'animate';
     this.mode = mode;
+    this.syncTransformControls();
     const animate = mode === 'animate';
     this.modelRoot.visible = !animate;
     this.rigView.setVisible(animate);
@@ -238,11 +352,26 @@ export class Viewer {
   updateMovement(dt) {
     const { x, y } = this.moveInput;
     if (!x && !y) return;
-    // Horizontal movement follows the current yaw, even while another finger orbits.
+    // Fly along the camera viewing direction, including pitch.
     const speed = Math.max(2, Math.min(12, this.orbit.distance * 0.9)) * Math.min(0.05, Math.max(0, dt));
     const right = new THREE.Vector3(Math.cos(this.orbit.yaw), 0, -Math.sin(this.orbit.yaw));
-    const forward = new THREE.Vector3(-Math.sin(this.orbit.yaw), 0, -Math.cos(this.orbit.yaw));
+    const cp = Math.cos(this.orbit.pitch);
+    const forward = new THREE.Vector3(-cp * Math.sin(this.orbit.yaw), -Math.sin(this.orbit.pitch), -cp * Math.cos(this.orbit.yaw));
     this.orbit.target.addScaledVector(right, x * speed).addScaledVector(forward, -y * speed);
+    this.updateCamera();
+  }
+
+  lookBy(dx, dy, sensitivity) {
+    // Rotate the view in place rather than orbiting around a distant point.
+    const position = this.camera.position.clone();
+    this.orbit.yaw -= dx * sensitivity;
+    this.orbit.pitch = THREE.MathUtils.clamp(this.orbit.pitch + dy * sensitivity, -1.5, 1.5);
+    const cp = Math.cos(this.orbit.pitch);
+    this.orbit.target.set(
+      position.x - this.orbit.distance * cp * Math.sin(this.orbit.yaw),
+      position.y - this.orbit.distance * Math.sin(this.orbit.pitch),
+      position.z - this.orbit.distance * cp * Math.cos(this.orbit.yaw),
+    );
     this.updateCamera();
   }
 
@@ -272,7 +401,8 @@ export class Viewer {
       name,
       primitiveColor: primitive.color,
     };
-    mesh.position.set(0, primitive.y, 0);
+    // The target is the point at the center of the camera view.
+    mesh.position.copy(this.orbit.target);
     if (options.position) mesh.position.fromArray(options.position);
     if (primitive.rotationX) mesh.rotation.x = primitive.rotationX;
     mesh.castShadow = true;
@@ -290,6 +420,7 @@ export class Viewer {
 
   select(id) {
     this.selected = id ? this.getObject(id) : null;
+    this.syncTransformControls();
     this.updateSelectionBox();
     this.callbacks.onSelectionChange?.(this.getSelectionInfo());
   }
@@ -364,17 +495,62 @@ export class Viewer {
     this.callbacks.onSelectionChange?.(this.getSelectionInfo());
   }
 
+  clearParticlePreview(mesh) {
+    const preview = mesh.userData.particlePreview;
+    if (!preview) return;
+    mesh.remove(preview);
+    preview.geometry.dispose(); preview.material.dispose();
+    delete mesh.userData.particlePreview;
+  }
+
+  setParticleEffect(mesh, options) {
+    if (!mesh || !this.objects.includes(mesh)) throw new Error('Select a part first');
+    if (options) buildParticleCommand(options); // Validate before changing the existing effect.
+    this.clearParticlePreview(mesh);
+    delete mesh.userData.particleEffect;
+    if (!options) return;
+    const effect = { rate: Number(options.rate), lifetime: Number(options.lifetime), speed: Number(options.speed), size: Number(options.size), color: options.color, texture: String(options.texture || '').trim() };
+    mesh.userData.particleEffect = effect;
+    const count = Math.min(160, Math.ceil(effect.rate * effect.lifetime));
+    if (!count) return;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+    const material = new THREE.PointsMaterial({ color: effect.color, size: Math.max(.03, Math.min(.5, effect.size * .12)), transparent: true, opacity: .8, depthWrite: false });
+    const points = new THREE.Points(geometry, material);
+    points.frustumCulled = false;
+    mesh.add(points);
+    mesh.userData.particlePreview = points;
+  }
+
+  updateParticlePreviews(dt) {
+    this.particleTime = (this.particleTime || 0) + dt;
+    for (const mesh of this.objects) {
+      const effect = mesh.userData.particleEffect, points = mesh.userData.particlePreview;
+      if (!effect || !points) continue;
+      const positions = points.geometry.attributes.position;
+      for (let i = 0; i < positions.count; i++) {
+        const age = (this.particleTime + i * effect.lifetime / positions.count) % effect.lifetime;
+        const angle = i * 2.39996;
+        const spread = .15 + age * .18;
+        positions.setXYZ(i, Math.cos(angle) * spread, age * Math.min(effect.speed, 10) * .35, Math.sin(angle) * spread);
+      }
+      positions.needsUpdate = true;
+    }
+  }
+
   deleteSelected() {
     if (!this.selected) return;
     const mesh = this.selected;
     const index = this.objects.indexOf(mesh);
     if (index >= 0) this.objects.splice(index, 1);
     this.modelRoot.remove(mesh);
+    this.clearParticlePreview(mesh);
     mesh.geometry.dispose();
     mesh.material.dispose();
     this.history = this.history.filter((command) => command.mesh !== mesh);
     this.redoHistory = this.redoHistory.filter((command) => command.mesh !== mesh);
     this.selected = null;
+    this.syncTransformControls();
     this.updateSelectionBox();
     this.callbacks.onSelectionChange?.(null);
     this.callbacks.onSceneChange?.(this.getStats());
@@ -390,6 +566,7 @@ export class Viewer {
     mesh.name = `${source.name} copy`;
     mesh.userData = {
       ...source.userData,
+      particlePreview: undefined,
       id: `object_${++this.objectCounter}`,
       name: mesh.name,
     };
@@ -401,6 +578,7 @@ export class Viewer {
     mesh.receiveShadow = true;
     this.modelRoot.add(mesh);
     this.objects.push(mesh);
+    if (source.userData.particleEffect) this.setParticleEffect(mesh, source.userData.particleEffect);
     this.select(mesh.userData.id);
     this.callbacks.onSceneChange?.(this.getStats());
   }
@@ -432,6 +610,7 @@ export class Viewer {
       scale: mesh.scale.toArray(), visible: mesh.visible,
       color: mesh.material.color.getHex(), roughness: mesh.material.roughness,
       metalness: mesh.material.metalness,
+      ...(mesh.userData.particleEffect ? { particleEffect: { ...mesh.userData.particleEffect } } : {}),
     }));
   }
 
@@ -440,6 +619,7 @@ export class Viewer {
     // Parse everything before replacing the scene so an invalid save cannot destroy the open work.
     const loader = new THREE.BufferGeometryLoader();
     const restored = objects.map((item) => {
+      if (item.particleEffect) buildParticleCommand(item.particleEffect);
       const geometry = loader.parse(item.geometry);
       if (!geometry.attributes.position) throw new Error('Missing mesh positions');
       geometry.computeVertexNormals();
@@ -457,12 +637,16 @@ export class Viewer {
       mesh.receiveShadow = true;
       return mesh;
     });
-    this.objects.forEach((mesh) => { this.modelRoot.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); });
+    this.objects.forEach((mesh) => { this.modelRoot.remove(mesh); this.clearParticlePreview(mesh); mesh.geometry.dispose(); mesh.material.dispose(); });
     this.objects = restored;
-    restored.forEach((mesh) => this.modelRoot.add(mesh));
+    restored.forEach((mesh, index) => {
+      this.modelRoot.add(mesh);
+      if (objects[index].particleEffect) this.setParticleEffect(mesh, objects[index].particleEffect);
+    });
     this.history = [];
     this.redoHistory = [];
     this.selected = null;
+    this.syncTransformControls();
     this.updateSelectionBox();
     this.callbacks.onHistoryChange?.(false, false);
     if (restored.length) this.select(restored[0].userData.id);
@@ -655,7 +839,8 @@ export class Viewer {
   undo() {
     const command = this.history.pop();
     if (!command) return;
-    this.restorePositions(command.mesh, command.before);
+    if (command.kind === 'transform') this.applyTransform(command.mesh, command.before);
+    else this.restorePositions(command.mesh, command.before);
     this.redoHistory.push(command);
     this.updateSelectionBox();
     this.callbacks.onSceneChange?.(this.getStats());
@@ -665,7 +850,8 @@ export class Viewer {
   redo() {
     const command = this.redoHistory.pop();
     if (!command) return;
-    this.restorePositions(command.mesh, command.after);
+    if (command.kind === 'transform') this.applyTransform(command.mesh, command.after);
+    else this.restorePositions(command.mesh, command.after);
     this.history.push(command);
     this.updateSelectionBox();
     this.callbacks.onSceneChange?.(this.getStats());
@@ -692,6 +878,19 @@ export class Viewer {
   }
 
   onPointerDown(event) {
+    if (this.transformPointer !== null && this.transformPointer !== undefined) return;
+    if (this.transformControls?.object && this.pointers.size === 0 && event.button === 0) {
+      this.scene.updateMatrixWorld(true);
+      this.camera.updateMatrixWorld();
+      const point = this.transformPointerPosition(event, 0);
+      this.transformControls.pointerHover(point);
+      this.transformControls.pointerDown(point);
+      if (this.transformControls.dragging) {
+        this.transformPointer = event.pointerId;
+        this.renderer.domElement.setPointerCapture?.(event.pointerId);
+        return;
+      }
+    }
     if (event.pointerType === 'mouse' && event.button === 1) event.preventDefault();
     this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     this.renderer.domElement.setPointerCapture?.(event.pointerId);
@@ -730,6 +929,10 @@ export class Viewer {
   }
 
   onPointerMove(event) {
+    if (this.transformPointer !== null && this.transformPointer !== undefined) {
+      if (event.pointerId === this.transformPointer) this.transformControls.pointerMove(this.transformPointerPosition(event, -1));
+      return;
+    }
     const previous = this.pointers.get(event.pointerId);
     if (!previous) {
       if (this.mode === 'sculpt' && this.pointers.size === 0) {
@@ -773,8 +976,7 @@ export class Viewer {
       const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
       const dx = center.x - this.gesture.center.x;
       const dy = center.y - this.gesture.center.y;
-      this.orbit.yaw -= dx * 0.005;
-      this.orbit.pitch = THREE.MathUtils.clamp(this.orbit.pitch - dy * 0.005, -0.08, 1.38);
+      this.lookBy(dx, dy, 0.005);
       if (this.gesture.distance > 5 && distance > 5) {
         this.orbit.distance = THREE.MathUtils.clamp(
           this.orbit.distance * (this.gesture.distance / distance),
@@ -794,13 +996,21 @@ export class Viewer {
       if (Math.hypot(event.clientX - this.gesture.startX, event.clientY - this.gesture.startY) > 5) this.gesture.moved = true;
       this.gesture.x = event.clientX;
       this.gesture.y = event.clientY;
-      this.orbit.yaw -= dx * 0.006;
-      this.orbit.pitch = THREE.MathUtils.clamp(this.orbit.pitch - dy * 0.006, -0.08, 1.38);
+      this.lookBy(dx, dy, 0.006);
       this.updateCamera();
     }
   }
 
   onPointerUp(event) {
+    if (this.transformPointer !== null && this.transformPointer !== undefined) {
+      if (event.pointerId === this.transformPointer) {
+        if (event.type === 'pointercancel') this.transformControls.reset();
+        this.transformControls.pointerUp(this.transformPointerPosition(event, 0));
+        this.transformPointer = null;
+        if (this.renderer.domElement.hasPointerCapture?.(event.pointerId)) this.renderer.domElement.releasePointerCapture(event.pointerId);
+      }
+      return;
+    }
     if (this.gesture?.type === 'stroke') this.endStroke();
     const shouldPick = event.type !== 'pointercancel' && this.gesture?.type === 'orbit' && !this.gesture.moved && this.gesture.button === 0;
     this.pointers.delete(event.pointerId);

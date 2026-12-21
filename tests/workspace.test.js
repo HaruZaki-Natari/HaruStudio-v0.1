@@ -17,7 +17,7 @@ test('every library shape has indexed editable geometry within mesh budget', () 
 
 test('movement follows current yaw and does not change camera angle', () => {
   const viewer = Object.assign(Object.create(Viewer.prototype), {
-    orbit: { yaw: Math.PI / 2, target: new THREE.Vector3(), distance: 5 },
+    orbit: { yaw: Math.PI / 2, pitch: 0, target: new THREE.Vector3(), distance: 5 },
     moveInput: { x: 0, y: -1 }, updateCamera() {},
   });
   viewer.updateMovement(.05);
@@ -40,4 +40,99 @@ test('lifting one finger during multi-touch continues orbit without picking', ()
   viewer.onPointerUp({ type: 'pointerup', pointerId: 1, clientX: 10, clientY: 20 });
   assert.equal(picked, false);
   assert.equal(viewer.gesture, null);
+});
+
+
+test('flying backwards while looking down rises', () => {
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    orbit: { yaw: 0, pitch: Math.PI / 4, target: new THREE.Vector3(), distance: 5 },
+    moveInput: { x: 0, y: 1 }, updateCamera() {},
+  });
+  viewer.updateMovement(.05);
+  assert.ok(viewer.orbit.target.y > 0);
+  assert.ok(viewer.orbit.target.z > 0);
+});
+
+test('vertical look turns in place and dragging down looks down', () => {
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    orbit: { yaw: 0, pitch: 0, target: new THREE.Vector3(0, 0, -5), distance: 5 },
+    camera: new THREE.PerspectiveCamera(),
+  });
+  viewer.updateCamera();
+  const position = viewer.camera.position.clone();
+  viewer.lookBy(0, 20, .006);
+  assert.ok(viewer.orbit.target.y < 0);
+  assert.ok(viewer.camera.position.distanceTo(position) < 1e-9);
+});
+
+test('new primitives appear at the center of the current view', () => {
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    orbit: { target: new THREE.Vector3(3, 4, -7) },
+    objects: [], objectCounter: 0, modelRoot: new THREE.Group(), callbacks: {},
+    select() {}, getStats() { return {}; },
+  });
+  const mesh = viewer.addPrimitive('box');
+  assert.deepEqual(mesh.position.toArray(), [3, 4, -7]);
+  mesh.geometry.dispose(); mesh.material.dispose();
+});
+
+test('particle effect validates, previews, persists and can be removed', () => {
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    orbit: { target: new THREE.Vector3() }, objects: [], objectCounter: 0,
+    modelRoot: new THREE.Group(), callbacks: {}, select() {}, getStats() { return {}; },
+    updateSelectionBox() {},
+  });
+  const mesh = viewer.addPrimitive('box');
+  const effect = { rate: 30, lifetime: 2, speed: 5, size: 1, color: '#ff80aa', texture: '' };
+  viewer.setParticleEffect(mesh, effect);
+  assert.ok(mesh.userData.particlePreview);
+  viewer.updateParticlePreviews(.1);
+  const saved = viewer.serializeProject();
+  assert.deepEqual(saved[0].particleEffect, effect);
+  assert.throws(() => viewer.setParticleEffect(mesh, { ...effect, rate: 999 }), /Rate/);
+  assert.deepEqual(mesh.userData.particleEffect, effect);
+  viewer.restoreProject(saved);
+  assert.deepEqual(viewer.objects[0].userData.particleEffect, effect);
+  assert.ok(viewer.objects[0].userData.particlePreview);
+  viewer.setParticleEffect(viewer.objects[0], null);
+  assert.equal(viewer.objects[0].userData.particleEffect, undefined);
+});
+
+test('lighting updates shadow settings and sunlight follows the view target', () => {
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    orbit: { target: new THREE.Vector3(10, 0, -5) }, scene: new THREE.Scene(),
+    renderer: { shadowMap: {}, toneMappingExposure: 1 },
+    environmentKey: new THREE.DirectionalLight(),
+    environmentHemi: new THREE.HemisphereLight(),
+    environmentFill: new THREE.DirectionalLight(), environmentRim: new THREE.DirectionalLight(),
+  });
+  viewer.setEnvironment({ time: 12, shadowsEnabled: true, shadowStrength: .4, shadowQuality: 512 });
+  assert.equal(viewer.renderer.shadowMap.enabled, true);
+  assert.equal(viewer.environmentKey.shadow.intensity, .4);
+  assert.equal(viewer.environmentKey.shadow.mapSize.x, 512);
+  assert.deepEqual(viewer.environmentKey.target.position.toArray(), [10, 0, -5]);
+  viewer.setEnvironment({ ...viewer.environment, shadowsEnabled: false, time: 0 });
+  assert.equal(viewer.renderer.shadowMap.enabled, false);
+  assert.ok(viewer.environmentKey.intensity < 1);
+});
+
+test('transform handles attach in object mode and edits undo and redo', () => {
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    orbit: { target: new THREE.Vector3() }, objects: [], objectCounter: 0,
+    modelRoot: new THREE.Group(), scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(),
+    mode: 'object', history: [], redoHistory: [], historyLimit: 24,
+    callbacks: {}, updateSelectionBox() {}, getStats() { return {}; },
+  });
+  viewer.setupTransformControls();
+  const mesh = viewer.addPrimitive('box');
+  viewer.setTransformMode('translate');
+  assert.equal(viewer.transformControls.object, mesh);
+  viewer.transformControls.dispatchEvent({ type: 'mouseDown' });
+  mesh.position.x = 3;
+  viewer.transformControls.dispatchEvent({ type: 'mouseUp' });
+  assert.equal(viewer.canUndo(), true);
+  viewer.undo(); assert.equal(mesh.position.x, 0);
+  viewer.redo(); assert.equal(mesh.position.x, 3);
+  viewer.setTransformMode('select');
+  assert.equal(viewer.transformControls.object, undefined);
 });

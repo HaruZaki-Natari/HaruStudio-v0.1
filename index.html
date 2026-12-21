@@ -73,6 +73,7 @@
           <button type="button" class="icon-btn" id="settings-btn" title="Settings" aria-label="Settings"><svg class="icon"><use href="#i-sliders"></use></svg></button>
           <button type="button" class="icon-btn mobile-projects" id="mobile-projects-btn" title="Projects and save" aria-label="Projects and save"><svg class="icon"><use href="#i-save"></use></svg></button>
           <button type="button" class="icon-btn" id="avatar-btn" title="Roblox avatar tools" aria-label="Roblox avatar tools"><svg class="icon"><use href="#i-bone"></use></svg></button>
+          <button type="button" class="icon-btn" id="environment-btn" title="Project lighting" aria-label="Project lighting">☼</button>
           <button type="button" class="icon-btn" id="vfx-btn" title="Particle creator" aria-label="Particle creator"><svg class="icon"><use href="#i-spark"></use></svg></button>
           <button type="button" class="icon-btn" id="undo-btn" title="Undo stroke" aria-label="Undo stroke" disabled>
             <svg class="icon"><use href="#i-undo"></use></svg>
@@ -94,6 +95,10 @@
 
       <aside class="toolrail" aria-label="Tools">
         <div class="rail-section" id="rail-object">
+          <button type="button" class="rail-btn transform-btn is-active" data-transform="select" title="Select objects" aria-label="Select objects"><span class="transform-symbol">↖</span><span>Select</span></button>
+          <button type="button" class="rail-btn transform-btn" data-transform="translate" title="Move selected object" aria-label="Move selected object"><span class="transform-symbol">✥</span><span>Move</span></button>
+          <button type="button" class="rail-btn transform-btn" data-transform="rotate" title="Rotate selected object" aria-label="Rotate selected object"><span class="transform-symbol">⟳</span><span>Rotate</span></button>
+          <button type="button" class="rail-btn transform-btn" data-transform="scale" title="Scale selected object" aria-label="Scale selected object"><span class="transform-symbol">⤢</span><span>Scale</span></button>
           <button type="button" class="rail-btn" data-action="frame" title="Frame object">
             <svg class="icon"><use href="#i-frame"></use></svg><span>Frame</span>
           </button>
