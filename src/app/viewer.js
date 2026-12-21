@@ -458,6 +458,52 @@ export class Viewer {
     return { triangles, vertices, objects: this.objects.length, selected };
   }
 
+  // Project data preserves local geometry (including sculpt edits), transforms and visibility.
+  serializeProject() {
+    return this.objects.map((mesh) => ({
+      geometry: new THREE.BufferGeometry().copy(mesh.geometry).toJSON(), name: mesh.name, kind: mesh.userData.kind,
+      position: mesh.position.toArray(), rotation: [mesh.rotation.x, mesh.rotation.y, mesh.rotation.z],
+      scale: mesh.scale.toArray(), visible: mesh.visible,
+      color: mesh.material.color.getHex(), roughness: mesh.material.roughness,
+      metalness: mesh.material.metalness,
+    }));
+  }
+
+  restoreProject(objects) {
+    if (!Array.isArray(objects)) throw new Error('Invalid project objects');
+    // Parse everything before replacing the scene so an invalid save cannot destroy the open work.
+    const loader = new THREE.BufferGeometryLoader();
+    const restored = objects.map((item) => {
+      const geometry = loader.parse(item.geometry);
+      if (!geometry.attributes.position) throw new Error('Missing mesh positions');
+      geometry.computeVertexNormals();
+      geometry.computeBoundingBox();
+      geometry.computeBoundingSphere();
+      const material = new THREE.MeshStandardMaterial({ color: item.color, roughness: item.roughness, metalness: item.metalness });
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = String(item.name || 'Object');
+      mesh.userData = { id: `object_${++this.objectCounter}`, kind: item.kind, name: mesh.name };
+      mesh.position.fromArray(item.position);
+      mesh.rotation.set(...item.rotation);
+      mesh.scale.fromArray(item.scale);
+      mesh.visible = item.visible !== false;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    });
+    this.objects.forEach((mesh) => { this.modelRoot.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); });
+    this.objects = restored;
+    restored.forEach((mesh) => this.modelRoot.add(mesh));
+    this.history = [];
+    this.redoHistory = [];
+    this.selected = null;
+    this.updateSelectionBox();
+    this.callbacks.onHistoryChange?.(false, false);
+    if (restored.length) this.select(restored[0].userData.id);
+    else this.callbacks.onSelectionChange?.(null);
+    this.callbacks.onSceneChange?.(this.getStats());
+  }
+
   snapshotModel() {
     return this.objects
       .filter((object) => object.visible)

@@ -24,7 +24,7 @@ function pushFloat32(bytes, values) {
   const offset = bytes.length;
   const view = new DataView(new ArrayBuffer(values.length * 4));
   values.forEach((value, index) => view.setFloat32(index * 4, value, true));
-  bytes.push(...new Uint8Array(view.buffer));
+  for (const byte of new Uint8Array(view.buffer)) bytes.push(byte);
   return { offset, length: values.length * 4 };
 }
 
@@ -33,7 +33,7 @@ function pushUint32(bytes, values) {
   const offset = bytes.length;
   const view = new DataView(new ArrayBuffer(values.length * 4));
   values.forEach((value, index) => view.setUint32(index * 4, value, true));
-  bytes.push(...new Uint8Array(view.buffer));
+  for (const byte of new Uint8Array(view.buffer)) bytes.push(byte);
   return { offset, length: values.length * 4 };
 }
 

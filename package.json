@@ -1,9 +1,9 @@
 {
   "name": "harustudio-v0.1",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
-  "description": "Haru Studio v0.1 — mobile-first 3D sculpting and Roblox export studio",
+  "description": "Haru Studio \u2014 mobile-first 3D and animation prototype",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

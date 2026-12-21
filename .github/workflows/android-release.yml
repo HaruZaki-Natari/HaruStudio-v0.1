@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     tags:
-      - 'v0.1*'
+      - 'v0.2*'
 
 permissions:
   contents: write
@@ -42,20 +42,10 @@ jobs:
         run: ./gradlew assembleDebug --no-daemon
 
       - name: Prepare APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk HaruStudio-v0.1.apk
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk HaruStudio-v0.2.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: HaruStudio-v0.1-apk
-          path: HaruStudio-v0.1.apk
-
-      - name: Create GitHub release
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "${GITHUB_REF_NAME}" \
-            "HaruStudio-v0.1.apk#HaruStudio-v0.1.apk" \
-            --title "Haru Studio ${GITHUB_REF_NAME}" \
-            --notes-file .github/release-notes-v0.1.md
+          name: HaruStudio-v0.2-apk
+          path: HaruStudio-v0.2.apk

@@ -2,6 +2,8 @@ import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { Viewer } from './viewer.js';
+import { buildParticleCommand } from '../lib/vfx.js';
+import { buildAvatarCommand } from '../lib/avatar.js';
 import { validateModel } from '../lib/validate.js';
 import { buildGltf } from '../lib/gltf.js';
 import { buildObj, safeName } from '../lib/obj.js';
@@ -193,7 +195,7 @@ function showToast(message, type = '') {
 function renderSceneStats(stats = viewer.getStats()) {
   refs.objDockStats.textContent = `${formatNumber(stats.triangles)} tris · ${formatNumber(stats.vertices)} verts`;
   refs.sceneCount.textContent = String(stats.objects);
-  if (!state.selection) refs.objDockTitle.textContent = stats.objects > 0 ? 'ยังไม่ได้เลือกวัตถุ' : 'ยังไม่มีวัตถุ';
+  if (!state.selection) refs.objDockTitle.textContent = stats.objects > 0 ? 'No object selected' : 'No objects';
 }
 
 function renderOutliner() {
@@ -270,10 +272,10 @@ function renderObjectSelection(info) {
 function renderSculptTarget(info) {
   if (state.mode !== 'sculpt') return;
   if (!info) {
-    refs.sculptTarget.textContent = 'ยังไม่ได้เลือกวัตถุ';
-    refs.sculptDockTarget.textContent = 'ยังไม่ได้เลือก';
+    refs.sculptTarget.textContent = 'No object selected';
+    refs.sculptDockTarget.textContent = 'Nothing selected';
     refs.sculptMeta.replaceChildren();
-    refs.sculptHint.innerHTML = '<svg class="icon"><use href="#i-brush"></use></svg><p>เลือกวัตถุจาก viewport หรือ outliner ก่อนเริ่มปั้น</p>';
+    refs.sculptHint.innerHTML = '<svg class="icon"><use href="#i-brush"></use></svg><p>Select an object in the viewport or outliner before sculpting</p>';
     return;
   }
   refs.sculptTarget.textContent = info.name;
@@ -282,7 +284,7 @@ function renderSculptTarget(info) {
     makeMetaChip(`${formatNumber(info.vertices)} verts`),
     makeMetaChip(`${formatNumber(info.triangles)} tris`, info.triangles > 20000),
   );
-  refs.sculptHint.innerHTML = '<svg class="icon"><use href="#i-brush"></use></svg><p>เลือก brush แล้วลากนิ้วบนผิวโมเดล ใช้สองนิ้วเพื่อหมุนกล้อง</p>';
+  refs.sculptHint.innerHTML = '<svg class="icon"><use href="#i-brush"></use></svg><p>Choose a brush and drag on the model. Use two fingers to orbit.</p>';
 }
 
 function applyModeChrome(mode) {
@@ -302,7 +304,7 @@ function applyModeChrome(mode) {
   refs.dockObject.hidden = mode !== 'object';
   refs.dockSculpt.hidden = mode !== 'sculpt';
   refs.dockAnimate.hidden = mode !== 'animate';
-  refs.inspectorTitle.textContent = mode === 'object' ? 'โมเดล' : mode === 'sculpt' ? 'ปั้น' : 'อนิเมชัน';
+  refs.inspectorTitle.textContent = mode === 'object' ? 'Model' : mode === 'sculpt' ? 'Sculpt' : 'Animation';
 }
 
 function setMode(mode) {
@@ -349,7 +351,7 @@ function ensureSculptTarget() {
     return;
   }
   viewer.addPrimitive('sculptOrb');
-  showToast('เพิ่ม Sculpt Orb ให้เริ่มปั้น');
+  showToast('Added Sculpt Orb');
 }
 
 function prepareAnimationMode() {
@@ -387,7 +389,7 @@ function selectRig(rigId) {
 
 function setPlaying(playing) {
   if (playing && currentClip().keyframes.length === 0) {
-    showToast('เพิ่ม keyframe ก่อนเล่น animation', 'error');
+    showToast('Add a keyframe before playing', 'error');
     return;
   }
   state.playing = playing;
@@ -395,7 +397,7 @@ function setPlaying(playing) {
     const duration = Math.max(0.1, currentClip().duration);
     if (state.currentTime >= duration - 0.001) state.currentTime = 0;
   }
-  refs.animPlay.setAttribute('aria-label', playing ? 'หยุด animation' : 'เล่น animation');
+  refs.animPlay.setAttribute('aria-label', playing ? 'Pause animation' : 'Play animation');
   refs.animPlay.querySelector('use')?.setAttribute('href', playing ? '#i-pause' : '#i-play');
 }
 
@@ -585,7 +587,7 @@ function deleteKeyframe() {
   setPlaying(false);
   const frame = findNearestFrame();
   if (!frame) {
-    showToast('ไม่มี keyframe ใกล้ตำแหน่งนี้', 'error');
+    showToast('No keyframe near this time', 'error');
     return;
   }
   const clip = currentClip();
@@ -610,7 +612,7 @@ function tickAnimation(dt) {
     } else {
       time = duration;
       state.playing = false;
-      refs.animPlay.setAttribute('aria-label', 'เล่น animation');
+      refs.animPlay.setAttribute('aria-label', 'Play animation');
       refs.animPlay.querySelector('use')?.setAttribute('href', '#i-play');
     }
   }
@@ -644,7 +646,7 @@ async function downloadText(filename, text, mime = 'text/plain') {
     await Share.share({
       title: filename,
       url: result.uri,
-      dialogTitle: 'บันทึกหรือแชร์ไฟล์',
+      dialogTitle: 'Save or share file',
     });
     return;
   }
@@ -670,29 +672,29 @@ async function exportModel(kind) {
     const snapshot = snapshotForExport();
     const validation = validateModel(snapshot);
     if (!validation.ok) {
-      showToast(`Export ไม่ได้: ${validation.errors[0]}`, 'error');
+      showToast(`Cannot export: ${validation.errors[0]}`, 'error');
       return;
     }
     if (snapshot.length === 0) {
-      showToast('ยังไม่มีโมเดลให้ export', 'error');
+      showToast('No model to export', 'error');
       return;
     }
     if (kind === 'gltf') {
       const text = buildGltf(snapshot);
       await downloadText('haru-scene.gltf', text, 'model/gltf+json');
-      showToast('ส่งออก haru-scene.gltf แล้ว');
+      showToast('Exported haru-scene.gltf');
     } else {
       const built = buildObj(snapshot, { mtlName: 'haru-scene.mtl' });
       if (kind === 'mtl') {
         await downloadText('haru-scene.mtl', built.mtl, 'text/plain');
-        showToast('ส่งออก haru-scene.mtl แล้ว');
+        showToast('Exported haru-scene.mtl');
       } else {
         await downloadText('haru-scene.obj', built.obj, 'text/plain');
-        showToast('ส่งออก haru-scene.obj แล้ว · โหลด MTL แยกถ้าต้องการวัสดุ');
+        showToast('Exported OBJ; download the MTL separately if needed');
       }
     }
   } catch (error) {
-    showToast(`Export ไม่สำเร็จ: ${error.message}`, 'error');
+    showToast(`Export failed: ${error.message}`, 'error');
   }
 }
 
@@ -709,7 +711,7 @@ async function exportAnimation(rigId) {
     await downloadText(filename, xml, 'application/xml');
     showToast(`ส่งออก ${filename} แล้ว`);
   } catch (error) {
-    showToast(`Export animation ไม่สำเร็จ: ${error.message}`, 'error');
+    showToast(`Animation export failed: ${error.message}`, 'error');
   }
 }
 
@@ -720,11 +722,11 @@ function exportSummaryChips(validation) {
     `<span class="summary-chip">${formatNumber(validation.stats.vertices)} verts</span>`,
   ];
   if (validation.robloxReady) {
-    chips.push('<span class="summary-chip good">อยู่ในเกณฑ์ MeshPart</span>');
+    chips.push('<span class="summary-chip good">Within MeshPart triangle budget</span>');
   } else if (validation.ok) {
-    chips.push('<span class="summary-chip warn">มี mesh ใหญ่กว่า 20k tris</span>');
+    chips.push('<span class="summary-chip warn">Mesh exceeds 20k triangles</span>');
   } else {
-    chips.push('<span class="summary-chip warn">ยัง export ไม่ได้</span>');
+    chips.push('<span class="summary-chip warn">Cannot export</span>');
   }
   return chips.join('');
 }
@@ -757,10 +759,10 @@ function buildExportModal() {
     notices.push('<div class="notice warn">ยังไม่มีโมเดลใน scene — เพิ่มวัตถุก่อน export โมเดล หรือ export animation ด้านล่างได้</div>');
   }
   if (modelValidation.errors.length > 0) {
-    notices.push(`<div class="notice error"><strong>พบปัญหา:</strong><ul>${modelValidation.errors.slice(0, 6).map((error) => `<li>${escapeHtml(error)}</li>`).join('')}</ul></div>`);
+    notices.push(`<div class="notice error"><strong>Problems:</strong><ul>${modelValidation.errors.slice(0, 6).map((error) => `<li>${escapeHtml(error)}</li>`).join('')}</ul></div>`);
   }
   if (modelValidation.warnings.length > 0) {
-    notices.push(`<div class="notice warn"><strong>ควรตรวจก่อน import:</strong><ul>${modelValidation.warnings.slice(0, 6).map((warning) => `<li>${escapeHtml(warning)}</li>`).join('')}</ul></div>`);
+    notices.push(`<div class="notice warn"><strong>Check before import:</strong><ul>${modelValidation.warnings.slice(0, 6).map((warning) => `<li>${escapeHtml(warning)}</li>`).join('')}</ul></div>`);
   }
   if (modelValidation.stats.degenerate > 0 && modelValidation.warnings.length === 0) {
     notices.push('<div class="notice warn">มี triangle ที่แบนหรือซ้ำ อาจทำให้ shading ผิดปกติ</div>');
@@ -775,11 +777,11 @@ function buildExportModal() {
     const keys = result.clip.keyframes.length;
     const label = result.validation.ok
       ? `${keys} keys · ${Number(result.clip.duration).toFixed(1)}s`
-      : escapeHtml(result.validation.errors[0] ?? 'ยังไม่พร้อม');
+      : escapeHtml(result.validation.errors[0] ?? 'Not ready');
     return `
       <div class="inline-fields" style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,.05)">
         <div><div class="setting-title">${rig}</div><div class="setting-sub">${label}</div></div>
-        <button type="button" class="secondary-btn small" data-export="anim-${rig.toLowerCase()}" ${result.validation.ok ? '' : 'disabled'}>ดาวน์โหลด</button>
+        <button type="button" class="secondary-btn small" data-export="anim-${rig.toLowerCase()}" ${result.validation.ok ? '' : 'disabled'}>Download</button>
       </div>`;
   }).join('');
 
@@ -789,10 +791,10 @@ function buildExportModal() {
         <header class="modal-head">
           <div>
             <div class="eyebrow">ROBLOX PIPELINE</div>
-            <h2 class="modal-title" id="export-modal-title">Export สำหรับ Roblox</h2>
+            <h2 class="modal-title" id="export-modal-title">Export for Roblox</h2>
             <p class="modal-sub">โมเดลเข้าผ่าน 3D Importer · animation เข้าผ่าน Animation Editor</p>
           </div>
-          <button type="button" class="icon-btn" data-close-modal aria-label="ปิด">
+          <button type="button" class="icon-btn" data-close-modal aria-label="Close">
             <svg class="icon"><use href="#i-close"></use></svg>
           </button>
         </header>
@@ -803,7 +805,7 @@ function buildExportModal() {
             <article class="export-card recommended">
               <div class="export-card-head">
                 <span class="export-icon"><svg class="icon"><use href="#i-cube"></use></svg></span>
-                <div><h3>glTF 2.0</h3><span class="badge">แนะนำ</span></div>
+                <div><h3>glTF 2.0</h3><span class="badge">Recommended</span></div>
               </div>
               <p>เก็บ geometry หลายวัตถุ วัสดุ และ normals ไว้ในไฟล์เดียว นำเข้า Roblox Studio ผ่าน 3D Importer</p>
               <div class="export-actions">
@@ -816,7 +818,7 @@ function buildExportModal() {
                 <span class="export-icon"><svg class="icon"><use href="#i-cube"></use></svg></span>
                 <div><h3>Wavefront OBJ</h3></div>
               </div>
-              <p>geometry มาตรฐานสำหรับ importer อื่นหรือ pipeline ที่ต้องการ OBJ ดาวน์โหลด MTL แยกหากต้องการวัสดุ</p>
+              <p>geometry มาตรฐานสำหรับ importer อื่นหรือ pipeline ที่ต้องการ OBJ Download MTL แยกหากต้องการวัสดุ</p>
               <div class="export-actions">
                 <button type="button" class="secondary-btn small" data-export="obj" ${modelDisabled ? 'disabled' : ''}>.OBJ</button>
                 <button type="button" class="secondary-btn small" data-export="mtl" ${modelDisabled ? 'disabled' : ''}>.MTL</button>
@@ -834,16 +836,16 @@ function buildExportModal() {
           </div>
 
           <div class="howto">
-            <h3>วิธีนำเข้า</h3>
+            <h3>Import guide</h3>
             <ol>
-              <li>โมเดล: เปิด Studio → 3D Importer → เลือกไฟล์ .gltf หรือ .obj แล้วตรวจ scale/orientation</li>
-              <li>Animation: วางไฟล์ .rbxmx ใน AnimSaves ของ rig → เปิด Animation Editor → โหลด clip</li>
+              <li>โมเดล: เClose Studio → 3D Importer → เลือกไฟล์ .gltf หรือ .obj แล้วตรวจ scale/orientation</li>
+              <li>Animation: วางไฟล์ .rbxmx ใน AnimSaves ของ rig → เClose Animation Editor → โหลด clip</li>
               <li>ตรวจว่า rig เป็น R6/R15 ตรงกับ animation และบันทึกเป็นออบเจกต์ในเกม</li>
             </ol>
           </div>
         </div>
         <footer class="modal-footer">
-          <button type="button" class="secondary-btn" data-close-modal>ปิด</button>
+          <button type="button" class="secondary-btn" data-close-modal>Close</button>
         </footer>
       </section>
     </div>`;
@@ -864,11 +866,11 @@ function openHelpModal() {
       <section class="modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
         <header class="modal-head">
           <div>
-            <div class="eyebrow">HARU STUDIO v0.1</div>
+            <div class="eyebrow">HARU STUDIO v0.2 (development)</div>
             <h2 class="modal-title" id="help-modal-title">วิธีใช้และขอบเขต</h2>
             <p class="modal-sub">สตูดิโอ 3D บนมือถือสำหรับปั้นโมเดลและทำ animation ส่งเข้า Roblox</p>
           </div>
-          <button type="button" class="icon-btn" data-close-modal aria-label="ปิด">
+          <button type="button" class="icon-btn" data-close-modal aria-label="Close">
             <svg class="icon"><use href="#i-close"></use></svg>
           </button>
         </header>
@@ -887,19 +889,19 @@ function openHelpModal() {
           </div>
           <div class="help-section">
             <h3>ส่งเข้า Roblox</h3>
-            <p>เปิด <strong>Export</strong> แล้วเลือก glTF สำหรับโมเดล หรือ .rbxmx สำหรับ animation โมเดลต้อง import ผ่าน 3D Importer ส่วน animation ต้องวางใน AnimSaves และโหลดผ่าน Animation Editor</p>
+            <p>เClose <strong>Export</strong> แล้วเลือก glTF สำหรับโมเดล หรือ .rbxmx สำหรับ animation โมเดลต้อง import ผ่าน 3D Importer ส่วน animation ต้องวางใน AnimSaves และโหลดผ่าน Animation Editor</p>
           </div>
           <div class="help-section">
             <h3>ข้อจำกัด v0.1</h3>
             <ul>
               <li>ยังไม่มี texture painting, UV editor หรือ import โมเดลจากภายนอก</li>
-              <li>ยังไม่มี VFX, cloud save หรือระบบโปรเจกต์ถาวร — รีเฟรชหน้าแล้วงานในแท็บจะหาย</li>
+              <li>VFX and cloud save are not available yet. Save projects manually to this device before leaving.</li>
               <li>ไฟล์ animation ต้องใช้ rig ให้ตรงกับ R6/R15 และต้องตรวจท่าใน Roblox อีกครั้ง</li>
               <li>mesh ที่เกิน 20,000 triangles ต่อชิ้นควรแบ่งก่อนใช้เป็น MeshPart</li>
             </ul>
           </div>
           <div class="help-section">
-            <p class="help-note">v0.1 เน้นไปที่ pipeline ที่ตรวจสอบได้จริง: ปั้น → bake → export → import เข้า Roblox Studio โดยไม่สร้างไฟล์ปลอมที่ Studio เปิดไม่ได้</p>
+            <p class="help-note">v0.1 เน้นไปที่ pipeline ที่ตรวจสอบได้จริง: ปั้น → bake → export → import เข้า Roblox Studio โดยไม่สร้างไฟล์ปลอมที่ Studio เCloseไม่ได้</p>
           </div>
         </div>
         <footer class="modal-footer">
@@ -958,15 +960,15 @@ function setupEventListeners() {
       if (action === 'frame') viewer.frameSelected();
       if (action === 'duplicate') {
         if (!viewer.selected) {
-          showToast('เลือกวัตถุก่อนทำสำเนา', 'error');
+          showToast('Select an object to duplicate', 'error');
           return;
         }
         viewer.duplicateSelected();
-        showToast('ทำสำเนาวัตถุแล้ว');
+        showToast('Object duplicated');
       }
       if (action === 'delete') {
         if (!viewer.selected) {
-          showToast('เลือกวัตถุก่อนลบ', 'error');
+          showToast('Select an object to delete', 'error');
           return;
         }
         const name = viewer.selected.name;
@@ -1111,6 +1113,106 @@ function setupEventListeners() {
   });
 }
 
+const PROJECT_PREFIX = 'haru.project.v1.';
+let currentSlot = null;
+let currentProjectName = 'Untitled Project';
+
+function saveProject() {
+  if (currentSlot === null) {
+    const available = Array.from({ length: 12 }, (_, i) => i).find((i) => !localStorage.getItem(PROJECT_PREFIX + i));
+    if (available === undefined) throw new Error('All slots are full. Delete a slot first.');
+    currentSlot = available;
+  }
+  const payload = { version: 1, name: currentProjectName, updated: new Date().toISOString(),
+    objects: viewer.serializeProject(), clips: [...state.clips.entries()], rigId: state.rigId };
+  localStorage.setItem(PROJECT_PREFIX + currentSlot, JSON.stringify(payload));
+  $('project-name').textContent = currentProjectName;
+}
+
+function openLibrary(initial = false) {
+  if (document.querySelector('.library-overlay')) return;
+  const overlay = document.createElement('section');
+  overlay.className = 'library-overlay';
+  overlay.setAttribute('aria-label', 'Project library');
+  overlay.innerHTML = `<aside class="library-sidebar"><div class="library-logo"><span>●</span> HARU<br>STUDIO</div><p>YOUR CREATIVE SPACE</p><p>Projects are stored on this device. Clearing app data will delete them.</p></aside>
+    <div class="library-main"><div class="library-heading"><div><h1>Projects</h1><p class="library-hint">Create, save and continue your work.</p></div><div class="library-actions"><button class="library-button primary" data-library="new">+ New project</button><button class="library-button" data-library="save">Save current</button><button class="library-button" data-library="close">Back to editor</button></div></div><div class="library-grid"></div></div>`;
+  document.body.appendChild(overlay);
+  const grid = overlay.querySelector('.library-grid');
+  const render = () => {
+    grid.replaceChildren();
+    for (let slot = 0; slot < 12; slot++) {
+      const raw = localStorage.getItem(PROJECT_PREFIX + slot);
+      if (!raw) continue;
+      let project;
+      try { project = JSON.parse(raw); } catch { project = { name: 'Unreadable project' }; }
+      const card = document.createElement('article'); card.className = 'slot-card';
+      const name = document.createElement('strong'); name.textContent = project.name || 'Untitled Project';
+      const date = document.createElement('small'); date.textContent = project.updated ? new Date(project.updated).toLocaleString() : 'Unknown date';
+      const controls = document.createElement('div'); controls.className = 'slot-buttons';
+      const open = document.createElement('button'); open.className = 'library-button'; open.textContent = 'Open';
+      open.onclick = () => {
+        if (!initial && !confirm('Open this project? Unsaved changes in the editor will be lost.')) return;
+        try {
+          if (project.version !== 1 || !Array.isArray(project.clips)) throw new Error('Unsupported project format');
+          viewer.restoreProject(project.objects);
+          state.clips = new Map(project.clips); ensureClip('R6'); ensureClip('R15');
+          state.rigId = project.rigId === 'R15' ? 'R15' : 'R6';
+          state.selectedBone = 'Head'; state.currentTime = 0; state.playing = false; state.poseDraft = null;
+          currentSlot = slot; currentProjectName = project.name || 'Untitled Project'; $('project-name').textContent = currentProjectName;
+          document.querySelectorAll('.rig-btn').forEach((button) => button.classList.toggle('is-active', button.dataset.rig === state.rigId));
+          setMode('object'); overlay.remove();
+        } catch (error) { alert(`Could not open project: ${error.message}`); }
+      };
+      const remove = document.createElement('button'); remove.className = 'library-button'; remove.textContent = 'Delete';
+      remove.onclick = () => { if (confirm(`Delete ${project.name || 'this project'} from this device?`)) { localStorage.removeItem(PROJECT_PREFIX + slot); if (currentSlot === slot) currentSlot = null; render(); } };
+      controls.append(open, remove); card.append(name, date, controls); grid.append(card);
+    }
+    if (!grid.children.length) { const empty = document.createElement('p'); empty.className = 'library-hint'; empty.textContent = 'No saved projects yet. Start a new project to begin.'; grid.append(empty); }
+  };
+  overlay.querySelector('[data-library="close"]').onclick = () => overlay.remove();
+  overlay.querySelector('[data-library="save"]').onclick = () => {
+    const name = prompt('Project name', currentProjectName); if (name === null) return;
+    currentProjectName = name.trim().slice(0, 80) || 'Untitled Project';
+    try { saveProject(); render(); } catch (error) { alert(`Could not save: ${error.message}`); }
+  };
+  overlay.querySelector('[data-library="new"]').onclick = () => {
+    if (!initial && !confirm('Start a new project? Unsaved changes in the editor will be lost.')) return;
+    viewer.restoreProject([]); state.clips = new Map(); ensureClip('R6'); ensureClip('R15');
+    currentSlot = null; currentProjectName = 'Untitled Project'; $('project-name').textContent = currentProjectName;
+    state.rigId = 'R6'; state.selectedBone = 'Head'; state.currentTime = 0; state.playing = false; state.poseDraft = null;
+    document.querySelectorAll('.rig-btn').forEach((button) => button.classList.toggle('is-active', button.dataset.rig === state.rigId));
+    setMode('object'); viewer.addPrimitive('sculptOrb'); overlay.remove();
+  };
+  render();
+}
+
+function openAvatarTools() {
+  const overlay = document.createElement('section'); overlay.className = 'library-overlay';
+  overlay.innerHTML = `<aside class="library-sidebar"><div class="library-logo"><span>●</span> HARU<br>STUDIO</div><p>ROBLOX AVATAR</p></aside><div class="library-main"><div class="library-heading"><div><h1>Roblox avatar</h1><p class="library-hint">Create a Roblox avatar rig in Roblox Studio using its official avatar services.</p></div><button class="library-button" data-action="close">Back to editor</button></div><div class="vfx-form"><label>Username or user ID<input name="identifier" type="text" placeholder="Roblox username or ID" maxlength="20"></label><label>Rig type<select name="rig"><option>R15</option><option>R6</option></select></label></div><p class="library-hint">Export or copy the script, then run it in the Roblox Studio Command Bar. Network access and avatar asset permissions are required. This does not import the avatar into Haru Studio or Rustudio.</p><div class="library-actions"><button class="library-button primary" data-action="download">Export .lua</button><button class="library-button" data-action="copy">Copy script</button></div><p class="library-hint" role="status"></p></div>`;
+  document.body.appendChild(overlay);
+  const command = () => buildAvatarCommand(overlay.querySelector('[name="identifier"]').value, overlay.querySelector('[name="rig"]').value);
+  const status = overlay.querySelector('[role="status"]');
+  overlay.querySelector('[data-action="close"]').onclick = () => overlay.remove();
+  overlay.querySelector('[data-action="download"]').onclick = async () => { try { await downloadText('haru-avatar.lua', command(), 'text/plain'); status.textContent = 'Script ready. Paste it into the Roblox Studio Command Bar.'; } catch (e) { status.textContent = e.message; } };
+  overlay.querySelector('[data-action="copy"]').onclick = async () => { try { await navigator.clipboard.writeText(command()); status.textContent = 'Copied. Paste it into the Roblox Studio Command Bar.'; } catch (e) { status.textContent = `Copy failed: ${e.message}. Use Export instead.`; } };
+}
+
+function openVfx() {
+  if (document.querySelector('.library-overlay')) return;
+  const overlay = document.createElement('section');
+  overlay.className = 'library-overlay';
+  overlay.innerHTML = `<aside class="library-sidebar"><div class="library-logo"><span>●</span> HARU<br>STUDIO</div><p>PARTICLE TOOLS</p></aside>
+    <div class="library-main"><div class="library-heading"><div><h1>Particle creator</h1><p class="library-hint">Create a Roblox Studio Command Bar script. Select a part or attachment in Studio, then paste and run it.</p></div><button class="library-button" data-vfx="close">Back to editor</button></div>
+    <div class="vfx-form"><label>Rate / second<input name="rate" type="number" min="0" max="400" value="30"></label><label>Lifetime (seconds)<input name="lifetime" type="number" min="0.01" max="20" step="0.1" value="2"></label><label>Speed<input name="speed" type="number" min="0" max="1000" value="5"></label><label>Size<input name="size" type="number" min="0" max="100" step="0.1" value="1"></label><label>Color<input name="color" type="color" value="#ff80aa"></label><label>Texture asset ID (optional)<input name="texture" type="text" inputmode="numeric" placeholder="e.g. 123456789"></label></div>
+    <p class="library-hint">The default Roblox particle texture is used if no texture ID is provided. This is not a live VFX preview; appearance and texture permissions must be checked in Roblox Studio. Mobile particle limits can differ.</p><div class="library-actions"><button class="library-button primary" data-vfx="download">Export .lua</button><button class="library-button" data-vfx="copy">Copy script</button></div><p class="library-hint" data-vfx="status" role="status"></p></div>`;
+  document.body.appendChild(overlay);
+  const command = () => buildParticleCommand(Object.fromEntries([...overlay.querySelectorAll('input')].map((input) => [input.name, input.value])));
+  const status = overlay.querySelector('[data-vfx="status"]');
+  overlay.querySelector('[data-vfx="close"]').onclick = () => overlay.remove();
+  overlay.querySelector('[data-vfx="download"]').onclick = async () => { try { await downloadText('haru-particles.lua', command(), 'text/plain'); status.textContent = 'Script ready. Open it and paste its contents into the Roblox Studio Command Bar.'; } catch (e) { status.textContent = e.message; } };
+  overlay.querySelector('[data-vfx="copy"]').onclick = async () => { try { await navigator.clipboard.writeText(command()); status.textContent = 'Copied. Paste into the Roblox Studio Command Bar.'; } catch (e) { status.textContent = `Copy failed: ${e.message}. Use Export instead.`; } };
+}
+
 function initialize() {
   ensureClip('R6');
   ensureClip('R15');
@@ -1125,6 +1227,11 @@ function initialize() {
   viewer.addPrimitive('sculptOrb');
   renderSceneStats(viewer.getStats());
   renderOutliner();
+  $('projects-btn').addEventListener('click', () => openLibrary());
+  $('mobile-projects-btn').addEventListener('click', () => openLibrary());
+  $('vfx-btn').addEventListener('click', openVfx);
+  $('avatar-btn').addEventListener('click', openAvatarTools);
+  openLibrary(true);
 }
 
 initialize();
