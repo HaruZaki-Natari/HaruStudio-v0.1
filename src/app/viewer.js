@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { applyBrushInPlace } from '../lib/sculpt.js';
-import { RigView } from './rig-view.js';
 import { PRIMITIVES } from '../lib/primitives.js';
 import { buildParticleCommand, normalizeParticleEffect } from '../lib/vfx.js';
 import { validateEnvironment } from '../lib/environment.js';
@@ -66,8 +65,6 @@ export class Viewer {
     this.modelRoot.name = 'ModelRoot';
     this.scene.add(this.modelRoot);
 
-    this.rigView = new RigView(this.scene);
-    this.rigView.setVisible(false);
 
     this.setupScene();
     this.setEnvironment();
@@ -316,10 +313,6 @@ export class Viewer {
   }
 
   frameSelected() {
-    if (this.mode === 'animate') {
-      this.frameBox(this.rigView.getBounds(), 1.15);
-      return;
-    }
     if (this.selected) {
       this.selected.updateWorldMatrix(true, false);
       this.frameBox(new THREE.Box3().setFromObject(this.selectedGroup || this.selected), 1.9);
@@ -333,20 +326,11 @@ export class Viewer {
   }
 
   setMode(mode) {
-    const wasAnimate = this.mode === 'animate';
     this.mode = mode;
     if (mode !== 'object' && this.selectedGroup) this.selectedGroup = null;
     this.syncTransformControls();
-    const animate = mode === 'animate';
-    this.modelRoot.visible = !animate;
-    this.rigView.setVisible(animate);
     this.ring.visible = false;
     this.selectionBox.visible = mode === 'object' && Boolean(this.selected);
-    if (animate) {
-      this.frameBox(this.rigView.getBounds(), 1.15);
-    } else if (wasAnimate && this.selected) {
-      this.frameSelected();
-    }
     this.callbacks.onSelectionChange?.(this.getSelectionInfo());
   }
 
@@ -433,7 +417,7 @@ export class Viewer {
   }
 
   getSelectionInfo() {
-    if (!this.selected || this.selectedGroup || this.mode === 'animate') return null;
+    if (!this.selected || this.selectedGroup) return null;
     const mesh = this.selected;
     const material = mesh.material;
     return {
@@ -607,7 +591,7 @@ export class Viewer {
       vertices += position.count;
       triangles += object.geometry.index ? object.geometry.index.count / 3 : position.count / 3;
     });
-    const selected = this.selected && this.mode !== 'animate'
+    const selected = this.selected
       ? {
         name: this.selected.name,
         triangles: this.selected.geometry.index
@@ -949,25 +933,6 @@ export class Viewer {
     this.callbacks.onHistoryChange?.(this.canUndo(), this.canRedo());
   }
 
-  setRig(rigId) {
-    this.rigView.build(rigId);
-    this.rigView.setVisible(this.mode === 'animate');
-    if (this.mode === 'animate') this.frameBox(this.rigView.getBounds(), 1.15);
-  }
-
-  setPose(pose) {
-    this.rigView.setPose(pose);
-  }
-
-  setBoneSelected(name) {
-    this.rigView.setSelected(name);
-  }
-
-  pickBone(clientX, clientY) {
-    const raycaster = this.setRayFromScreen(clientX, clientY);
-    return this.rigView.pick(raycaster);
-  }
-
   onPointerDown(event) {
     if (this.transformPointer !== null && this.transformPointer !== undefined) return;
     if (this.transformControls?.object && this.pointers.size === 0 && event.button === 0) {
@@ -1129,13 +1094,8 @@ export class Viewer {
     if (this.renderer.domElement.hasPointerCapture?.(event.pointerId)) this.renderer.domElement.releasePointerCapture(event.pointerId);
 
     if (shouldPick) {
-      if (this.mode === 'animate') {
-        const bone = this.pickBone(event.clientX, event.clientY);
-        this.callbacks.onBonePick?.(bone);
-      } else {
-        const hit = this.raycastModel(event.clientX, event.clientY);
-        this.select(hit?.object?.userData?.id ?? null);
-      }
+      const hit = this.raycastModel(event.clientX, event.clientY);
+      this.select(hit?.object?.userData?.id ?? null);
     }
 
     if (this.pointers.size >= 3 && this.gesture?.type === 'three-pan') {

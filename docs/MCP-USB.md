@@ -1,0 +1,13 @@
+# Connect an MCP client over USB (experimental)
+
+Haru's server is accessible only on the Android device's loopback interface while the app is in the foreground. The supplied Node.js stdio bridge allows a **trusted MCP client running on your computer** to connect through Android Debug Bridge (ADB). It does not make Haru reachable by cloud-only agents. Do not expose the port on a network or put the token in a URL. USB debugging gives an authorized computer powerful access to the device; only authorize a trusted computer, and turn debugging off when finished.
+
+1. Install Node.js 20+ and Android SDK Platform Tools (ADB) on your computer. Download this repository's `tools/haru-mcp-bridge.mjs` from the same release.
+2. Enable USB debugging on your Android device, connect it by USB, and approve the computer's debugging prompt. Run `adb devices` and confirm that exactly the intended device is authorized; if multiple are connected, use `adb -s SERIAL` in the following commands.
+3. Open a project in Haru, select **Model**, open Settings → MCP connections and start the server. Keep Haru in the foreground. Note the port in its server address and reveal the token privately. The token stays unchanged until reset.
+4. On your computer run `adb forward tcp:DEVICE_PORT tcp:DEVICE_PORT`, replacing both occurrences of `DEVICE_PORT` with the port shown by Haru. The local and device ports must match because the Android server validates the Host header. Check that port is free first. Never forward using a public network interface.
+5. Configure your local MCP client to launch `node` with the absolute path to `haru-mcp-bridge.mjs` as its argument and environment variables `HARU_MCP_PORT` set to the port shown by Haru and `HARU_MCP_TOKEN` set to the token shown by Haru. Client configuration varies; keep configuration files private because they contain the token. Do not commit or share them. The bridge uses standard MCP stdio JSON-RPC and never prints the token.
+6. In the client discover tools `get_scene`, `list_parts`, and `add_part`. The latter modifies the open project; save manually in Haru. Agent access can read your scene and make changes, so only connect a client you trust.
+7. When finished, stop MCP in Haru and run `adb forward --remove tcp:DEVICE_PORT` (using the same port). Disable USB debugging if not needed. Reset the token if it may have been exposed; update the client configuration after reset.
+
+If requests fail, verify the device is authorized, the forwarding ports match, Haru is open in the foreground, the project is open in Model mode, and the token is current. The server stops when the app leaves the foreground. MCP is experimental; Android device and third-party client interoperability still require testing.

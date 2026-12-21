@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       publish_preview:
-        description: 'Publish the v0.4 preview release after a successful build'
+        description: 'Publish the v0.5 preview release after a successful build'
         required: true
         type: boolean
         default: false
   push:
     tags:
-      - 'v0.4*'
+      - 'v0.5*'
 
 permissions:
   contents: write
@@ -51,20 +51,20 @@ jobs:
         run: ./gradlew assembleDebug --no-daemon
 
       - name: Prepare APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk HaruStudio-v0.4.apk
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk HaruStudio-v0.5.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: HaruStudio-v0.4-apk
-          path: HaruStudio-v0.4.apk
+          name: HaruStudio-v0.5-apk
+          path: HaruStudio-v0.5.apk
 
       - name: Publish preview release
         if: github.event_name == 'workflow_dispatch' && inputs.publish_preview
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.4-preview HaruStudio-v0.4.apk \
+          gh release create v0.5-preview HaruStudio-v0.5.apk tools/haru-mcp-bridge.mjs docs/MCP-USB.md \
             --target "$GITHUB_SHA" --prerelease \
-            --title "Haru Studio v0.4 Preview" \
-            --notes-file .github/release-notes-v0.4.md
+            --title "Haru Studio v0.5 Preview" \
+            --notes-file .github/release-notes-v0.5.md

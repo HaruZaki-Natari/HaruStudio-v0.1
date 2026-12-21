@@ -15,7 +15,7 @@ export function processMcpMessage(request, actions) {
   try {
     if (request.method === 'initialize') {
       const wanted = request.params?.protocolVersion;
-      return ok({ protocolVersion: supportedVersions.has(wanted) ? wanted : '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'haru-studio', version: '0.4.0-dev' }, instructions: 'Changes apply to the open Haru project and are not automatically saved.' });
+      return ok({ protocolVersion: supportedVersions.has(wanted) ? wanted : '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'haru-studio', version: '0.5.0-preview' }, instructions: 'Changes apply to the open Haru project and are not automatically saved.' });
     }
     if (request.method === 'ping') return ok({});
     if (request.method === 'tools/list') return ok({ tools: schemas });

@@ -1,9 +1,9 @@
 {
   "name": "harustudio-v0.1",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.5.0",
   "type": "module",
-  "description": "Haru Studio — mobile-first 3D and animation prototype",
+  "description": "Haru Studio — mobile-first 3D modeling prototype",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

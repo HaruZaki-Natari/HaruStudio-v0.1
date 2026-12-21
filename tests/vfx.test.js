@@ -20,3 +20,12 @@ test('particle export includes validated transparency, spread and acceleration',
   assert.throws(() => buildParticleCommand({ ...settings, spread: 181 }));
   assert.throws(() => buildParticleCommand({ ...settings, accelerationY: '1);print(1)' }));
 });
+test('experimental emitter XML carries validated particle properties', async () => {
+  const { buildParticleRbxmx } = await import('../src/lib/vfx.js');
+  const xml = buildParticleRbxmx({ ...settings, transparency: .25, spread: 40, accelerationY: -10 });
+  assert.match(xml, /<Item class="ParticleEmitter"/);
+  assert.match(xml, /<NumberSequence name="Transparency">0 0\.25 0 1 0\.25 0/);
+  assert.match(xml, /<Vector2 name="SpreadAngle"><X>40<\/X><Y>40<\/Y>/);
+  assert.match(xml, /rbxassetid:\/\/12345/);
+  assert.throws(() => buildParticleRbxmx({ ...settings, texture: '1</url>' }));
+});

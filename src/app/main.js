@@ -3,16 +3,13 @@ const HaruSaveFile = registerPlugin('HaruSaveFile');
 const HaruMcp = registerPlugin('HaruMcp');
 import { Viewer } from './viewer.js';
 import { PRIMITIVES } from '../lib/primitives.js';
-import { buildParticleCommand } from '../lib/vfx.js';
+import { buildParticleCommand, buildParticleRbxmx } from '../lib/vfx.js';
 import { DEFAULT_ENVIRONMENT } from '../lib/environment.js';
 import { processMcpMessage } from '../lib/mcp.js';
 import { parseProjectFile, projectContentFingerprint, PROJECT_FILE_LIMIT } from '../lib/project-file.js';
-import { buildAvatarCommand } from '../lib/avatar.js';
 import { validateModel } from '../lib/validate.js';
 import { buildGltf, buildGlb, base64FromBytes } from '../lib/gltf.js';
 import { buildObj, safeName } from '../lib/obj.js';
-import { buildKeyframeSequenceRbxmx, samplePose, validateClip } from '../lib/animation.js';
-import { getRig, boneNames, emptyPose, defaultClip } from '../lib/rigs.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -30,13 +27,10 @@ const refs = {
   inspectorTitle: $('inspector-title'),
   panelObject: $('panel-object'),
   panelSculpt: $('panel-sculpt'),
-  panelAnimate: $('panel-animate'),
   railObject: $('rail-object'),
   railSculpt: $('rail-sculpt'),
-  railAnimate: $('rail-animate'),
   dockObject: $('dock-object'),
   dockSculpt: $('dock-sculpt'),
-  dockAnimate: $('dock-animate'),
   addGrid: $('add-grid'),
   objectEmpty: $('object-empty'),
   objectProps: $('object-props'),
@@ -62,27 +56,6 @@ const refs = {
   brushSizeValue: $('brush-size-value'),
   brushStrength: $('brush-strength'),
   brushStrengthValue: $('brush-strength-value'),
-  clipName: $('clip-name'),
-  clipDuration: $('clip-duration'),
-  clipLoop: $('clip-loop'),
-  animMeta: $('anim-meta'),
-  boneCount: $('bone-count'),
-  boneList: $('bone-list'),
-  selectedBoneLabel: $('selected-bone-label'),
-  poseX: $('pose-x'),
-  poseXValue: $('pose-x-value'),
-  poseY: $('pose-y'),
-  poseYValue: $('pose-y-value'),
-  poseZ: $('pose-z'),
-  poseZValue: $('pose-z-value'),
-  resetBone: $('reset-bone'),
-  animPlay: $('anim-play'),
-  animTime: $('anim-time'),
-  animAddKey: $('anim-add-key'),
-  animDeleteKey: $('anim-delete-key'),
-  animScrub: $('anim-scrub'),
-  timelineMarkers: $('timeline-markers'),
-  timelineEnd: $('timeline-end'),
   toast: $('toast'),
   modalRoot: $('modal-root'),
 };
@@ -94,10 +67,6 @@ const state = {
   symmetry: true,
   rigId: 'R6',
   clips: new Map(),
-  selectedBone: 'Head',
-  currentTime: 0,
-  playing: false,
-  poseDraft: null,
   modal: null,
   toastTimer: null,
 };
@@ -105,16 +74,13 @@ const state = {
 const viewer = new Viewer(refs.viewportHost, {
   onSceneChange: (stats) => {
     renderSceneStats(stats);
-    if (state.mode !== 'animate') {
-      renderOutliner();
-      renderObjectSelection(viewer.getSelectionInfo());
-      renderSculptTarget(viewer.getSelectionInfo());
-    }
+    renderOutliner();
+    renderObjectSelection(viewer.getSelectionInfo());
+    renderSculptTarget(viewer.getSelectionInfo());
   },
   onSelectionChange: (info) => {
     state.selection = info;
     refreshVfxSelection();
-    if (state.mode === 'animate') return;
     renderObjectSelection(info);
     renderSculptTarget(info);
     renderOutliner();
@@ -123,57 +89,7 @@ const viewer = new Viewer(refs.viewportHost, {
     refs.undo.disabled = !canUndo;
     refs.redo.disabled = !canRedo;
   },
-  onBonePick: (boneName) => {
-    if (boneName) selectBone(boneName);
-  },
-  onFrame: (dt) => tickAnimation(dt),
 });
-
-function makeInitialClip(rigId) {
-  const rig = getRig(rigId);
-  const clip = defaultClip(rig, 'HaruIdle');
-  clip.keyframes = [{ time: 0, pose: emptyPose(rig) }];
-  return clip;
-}
-
-function ensureClip(rigId) {
-  if (!state.clips.has(rigId)) state.clips.set(rigId, makeInitialClip(rigId));
-  return state.clips.get(rigId);
-}
-
-function clonePose(pose, rig = getRig(state.rigId)) {
-  const result = {};
-  rig.bones.forEach((bone) => {
-    const value = pose?.[bone.name] ?? [0, 0, 0];
-    result[bone.name] = [
-      Number.isFinite(value[0]) ? value[0] : 0,
-      Number.isFinite(value[1]) ? value[1] : 0,
-      Number.isFinite(value[2]) ? value[2] : 0,
-    ];
-  });
-  return result;
-}
-
-function emptyPoseForRig(rigId = state.rigId) {
-  return emptyPose(getRig(rigId));
-}
-
-function currentClip() {
-  return ensureClip(state.rigId);
-}
-
-function currentSample(time = state.currentTime) {
-  const clip = currentClip();
-  return samplePose(clip, time) ?? emptyPoseForRig();
-}
-
-function findKeyframe(time = state.currentTime, tolerance = 0.0015) {
-  return currentClip().keyframes.find((frame) => Math.abs(frame.time - time) <= tolerance) ?? null;
-}
-
-function sortedFrames() {
-  return [...currentClip().keyframes].sort((a, b) => a.time - b.time);
-}
 
 function formatNumber(value) {
   return Number(value).toLocaleString('en-US');
@@ -257,7 +173,6 @@ function makeMetaChip(text, warn = false) {
 }
 
 function renderObjectSelection(info) {
-  if (state.mode === 'animate') return;
   if (!info) {
     refs.objectProps.hidden = true;
     refs.objectEmpty.hidden = false;
@@ -319,25 +234,17 @@ function applyModeChrome(mode) {
 
   refs.panelObject.hidden = mode !== 'object';
   refs.panelSculpt.hidden = mode !== 'sculpt';
-  refs.panelAnimate.hidden = mode !== 'animate';
   refs.railObject.hidden = mode !== 'object';
   refs.railSculpt.hidden = mode !== 'sculpt';
-  refs.railAnimate.hidden = mode !== 'animate';
   refs.dockObject.hidden = mode !== 'object';
   refs.dockSculpt.hidden = mode !== 'sculpt';
-  refs.dockAnimate.hidden = mode !== 'animate';
-  refs.inspectorTitle.textContent = mode === 'object' ? 'Model' : mode === 'sculpt' ? 'Sculpt' : 'Animation';
+  refs.inspectorTitle.textContent = mode === 'object' ? 'Model' : 'Sculpt';
 }
 
 function setMode(mode) {
-  if (!['object', 'sculpt', 'animate'].includes(mode)) return;
-  if (state.mode === 'animate' && mode !== 'animate') setPlaying(false);
+  if (!['object', 'sculpt'].includes(mode)) return;
   state.mode = mode;
   applyModeChrome(mode);
-
-  if (mode === 'animate') {
-    prepareAnimationMode();
-  }
 
   viewer.setMode(mode);
 
@@ -359,10 +266,6 @@ function setMode(mode) {
     });
   }
 
-  if (mode === 'animate') {
-    syncAnimationUI();
-  }
-
   closeInspector();
 }
 
@@ -373,186 +276,6 @@ function ensureSculptTarget() {
     return;
   }
   showToast('Add a shape in Model mode before sculpting');
-}
-
-function prepareAnimationMode() {
-  ensureClip(state.rigId);
-  const rig = getRig(state.rigId);
-  const names = boneNames(rig);
-  if (!names.includes(state.selectedBone)) state.selectedBone = 'Head';
-  const clip = currentClip();
-  state.currentTime = Math.min(Math.max(0, state.currentTime), Math.max(0.1, clip.duration));
-  state.poseDraft = currentSample(state.currentTime);
-  viewer.setRig(state.rigId);
-  viewer.setPose(state.poseDraft);
-  viewer.setBoneSelected(state.selectedBone);
-}
-
-function selectRig(rigId) {
-  if (!['R6', 'R15'].includes(rigId) || rigId === state.rigId) return;
-  setPlaying(false);
-  state.rigId = rigId;
-  const rig = getRig(rigId);
-  const names = boneNames(rig);
-  if (!names.includes(state.selectedBone)) state.selectedBone = 'Head';
-  const clip = ensureClip(rigId);
-  state.currentTime = Math.min(state.currentTime, Math.max(0.1, clip.duration));
-  state.poseDraft = currentSample(state.currentTime);
-  document.querySelectorAll('.rig-btn').forEach((button) => {
-    button.classList.toggle('is-active', button.dataset.rig === rigId);
-  });
-  viewer.setRig(rigId);
-  viewer.setPose(state.poseDraft);
-  viewer.setBoneSelected(state.selectedBone);
-  syncAnimationUI();
-  showToast(`สลับเป็น ${rigId} แล้ว`);
-}
-
-function setPlaying(playing) {
-  if (playing && currentClip().keyframes.length === 0) {
-    showToast('Add a keyframe before playing', 'error');
-    return;
-  }
-  state.playing = playing;
-  if (playing) {
-    const duration = Math.max(0.1, currentClip().duration);
-    if (state.currentTime >= duration - 0.001) state.currentTime = 0;
-  }
-  refs.animPlay.setAttribute('aria-label', playing ? 'Pause animation' : 'Play animation');
-  refs.animPlay.querySelector('use')?.setAttribute('href', playing ? '#i-pause' : '#i-play');
-}
-
-function updateAnimationTimeUI() {
-  const clip = currentClip();
-  const duration = Math.max(0.1, Number(clip.duration) || 1);
-  refs.animTime.textContent = `${state.currentTime.toFixed(2)} / ${duration.toFixed(2)}s`;
-  refs.animScrub.max = String(duration);
-  refs.timelineEnd.textContent = `${duration.toFixed(2)}s`;
-  setFieldValue(refs.animScrub, String(state.currentTime));
-  if (document.activeElement !== refs.animScrub) refs.animScrub.value = String(state.currentTime);
-}
-
-function setCurrentTime(time, { resetDraft = true } = {}) {
-  const clip = currentClip();
-  const duration = Math.max(0.1, Number(clip.duration) || 1);
-  state.currentTime = Math.min(Math.max(0, Number(time) || 0), duration);
-  const sampled = samplePose(clip, state.currentTime);
-  if (resetDraft) state.poseDraft = sampled ?? emptyPoseForRig();
-  const pose = state.poseDraft ?? sampled ?? emptyPoseForRig();
-  viewer.setPose(pose);
-  updateAnimationTimeUI();
-  if (resetDraft) syncPoseControls();
-}
-
-function renderMarkers() {
-  const clip = currentClip();
-  const duration = Math.max(0.1, Number(clip.duration) || 1);
-  refs.timelineMarkers.replaceChildren();
-  sortedFrames().forEach((frame) => {
-    const marker = document.createElement('button');
-    marker.type = 'button';
-    marker.className = 'key-marker';
-    marker.style.left = `${Math.min(100, Math.max(0, (frame.time / duration) * 100))}%`;
-    marker.title = `Keyframe ${frame.time.toFixed(2)}s`;
-    marker.setAttribute('aria-label', `ไปยัง keyframe ${frame.time.toFixed(2)} วินาที`);
-    marker.addEventListener('click', () => {
-      setPlaying(false);
-      setCurrentTime(frame.time);
-    });
-    refs.timelineMarkers.append(marker);
-  });
-}
-
-function renderAnimationMeta() {
-  const clip = currentClip();
-  const rig = getRig(state.rigId);
-  refs.animMeta.replaceChildren(
-    makeMetaChip(state.rigId),
-    makeMetaChip(`${formatNumber(clip.keyframes.length)} keys`),
-    makeMetaChip(`${Number(clip.duration).toFixed(1)}s`),
-    makeMetaChip(clip.loop ? 'loop' : 'once'),
-    makeMetaChip(`${rig.bones.length} bones`),
-  );
-  refs.boneCount.textContent = String(rig.bones.length);
-}
-
-function syncBones() {
-  const rig = getRig(state.rigId);
-  const names = boneNames(rig);
-  if (!names.includes(state.selectedBone)) state.selectedBone = 'Head';
-  refs.boneList.replaceChildren();
-  rig.bones.forEach((bone, index) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = `bone-row${bone.name === state.selectedBone ? ' is-active' : ''}`;
-    button.dataset.bone = bone.name;
-    const count = document.createElement('span');
-    count.className = 'bone-index';
-    count.textContent = String(index + 1).padStart(2, '0');
-    const label = document.createElement('span');
-    label.textContent = bone.label ?? bone.name;
-    button.append(count, label);
-    button.addEventListener('click', () => selectBone(bone.name));
-    refs.boneList.append(button);
-  });
-  refs.selectedBoneLabel.textContent = state.selectedBone;
-  viewer.setBoneSelected(state.selectedBone);
-}
-
-function syncPoseControls() {
-  const pose = state.poseDraft ?? currentSample();
-  const rotation = pose[state.selectedBone] ?? [0, 0, 0];
-  refs.poseX.value = String(Math.round(rotation[0]));
-  refs.poseY.value = String(Math.round(rotation[1]));
-  refs.poseZ.value = String(Math.round(rotation[2]));
-  refs.poseXValue.textContent = `${Math.round(rotation[0])}°`;
-  refs.poseYValue.textContent = `${Math.round(rotation[1])}°`;
-  refs.poseZValue.textContent = `${Math.round(rotation[2])}°`;
-}
-
-function syncAnimationUI() {
-  const clip = currentClip();
-  const rig = getRig(state.rigId);
-  const names = boneNames(rig);
-  if (!names.includes(state.selectedBone)) state.selectedBone = 'Head';
-  setFieldValue(refs.clipName, clip.name);
-  setFieldValue(refs.clipDuration, Number(clip.duration).toFixed(1));
-  refs.clipLoop.setAttribute('aria-pressed', String(Boolean(clip.loop)));
-  updateAnimationTimeUI();
-  renderMarkers();
-  renderAnimationMeta();
-  syncBones();
-  syncPoseControls();
-  viewer.setPose(state.poseDraft ?? currentSample());
-}
-
-function selectBone(name) {
-  if (!boneNames(getRig(state.rigId)).includes(name)) return;
-  state.selectedBone = name;
-  document.querySelectorAll('.bone-row').forEach((button) => {
-    button.classList.toggle('is-active', button.dataset.bone === name);
-  });
-  refs.selectedBoneLabel.textContent = name;
-  viewer.setBoneSelected(name);
-  syncPoseControls();
-}
-
-function commitDraftPose(pose) {
-  const rig = getRig(state.rigId);
-  state.poseDraft = clonePose(pose, rig);
-  const existing = findKeyframe(state.currentTime);
-  if (existing) existing.pose = clonePose(state.poseDraft, rig);
-  viewer.setPose(state.poseDraft);
-  syncPoseControls();
-}
-
-function setBoneAxis(axis, degrees) {
-  if (!state.poseDraft) state.poseDraft = currentSample();
-  const pose = clonePose(state.poseDraft);
-  const current = pose[state.selectedBone] ?? [0, 0, 0];
-  current[axis] = Number(degrees) || 0;
-  pose[state.selectedBone] = current;
-  commitDraftPose(pose);
 }
 
 function toggleSymmetry(enabled) {
@@ -569,82 +292,6 @@ function setBrush(brush) {
     button.classList.toggle('is-active', button.dataset.brush === brush);
   });
   viewer.setBrush({ brush });
-}
-
-function findNearestFrame(time = state.currentTime, maxDistance = 0.04) {
-  let best = null;
-  let bestDistance = Infinity;
-  currentClip().keyframes.forEach((frame) => {
-    const distance = Math.abs(frame.time - time);
-    if (distance < bestDistance) {
-      best = frame;
-      bestDistance = distance;
-    }
-  });
-  return bestDistance <= maxDistance ? best : null;
-}
-
-function addKeyframe() {
-  setPlaying(false);
-  const clip = currentClip();
-  const rig = getRig(state.rigId);
-  if (!state.poseDraft) state.poseDraft = currentSample();
-  const time = Number(state.currentTime.toFixed(3));
-  const existing = findKeyframe(time, 0.0015);
-  if (existing) {
-    existing.pose = clonePose(state.poseDraft, rig);
-    showToast(`อัปเดต keyframe ที่ ${time.toFixed(2)}s`);
-  } else {
-    clip.keyframes.push({ time, pose: clonePose(state.poseDraft, rig) });
-    clip.keyframes.sort((a, b) => a.time - b.time);
-    showToast(`เพิ่ม keyframe ที่ ${time.toFixed(2)}s`);
-  }
-  renderMarkers();
-  renderAnimationMeta();
-  updateAnimationTimeUI();
-}
-
-function deleteKeyframe() {
-  setPlaying(false);
-  const frame = findNearestFrame();
-  if (!frame) {
-    showToast('No keyframe near this time', 'error');
-    return;
-  }
-  const clip = currentClip();
-  const index = clip.keyframes.indexOf(frame);
-  if (index >= 0) clip.keyframes.splice(index, 1);
-  state.poseDraft = samplePose(clip, state.currentTime) ?? emptyPoseForRig();
-  viewer.setPose(state.poseDraft);
-  renderMarkers();
-  renderAnimationMeta();
-  syncPoseControls();
-  showToast(`ลบ keyframe ที่ ${frame.time.toFixed(2)}s`);
-}
-
-function tickAnimation(dt) {
-  if (state.mode !== 'animate' || !state.playing) return;
-  const clip = currentClip();
-  const duration = Math.max(0.1, Number(clip.duration) || 1);
-  let time = state.currentTime + dt;
-  if (time >= duration) {
-    if (clip.loop) {
-      time %= duration;
-    } else {
-      time = duration;
-      state.playing = false;
-      refs.animPlay.setAttribute('aria-label', 'Play animation');
-      refs.animPlay.querySelector('use')?.setAttribute('href', '#i-play');
-    }
-  }
-  state.currentTime = time;
-  const pose = samplePose(clip, time) ?? emptyPoseForRig();
-  viewer.setPose(pose);
-  updateAnimationTimeUI();
-  if (!state.playing) {
-    state.poseDraft = clonePose(pose, getRig(state.rigId));
-    syncPoseControls();
-  }
 }
 
 function textToBase64(text) {
@@ -722,23 +369,6 @@ async function exportModel(kind) {
   }
 }
 
-async function exportAnimation(rigId) {
-  try {
-    const clip = ensureClip(rigId);
-    const validation = validateClip(clip);
-    if (!validation.ok) {
-      showToast(`Animation ${rigId}: ${validation.errors[0]}`, 'error');
-      return;
-    }
-    const xml = buildKeyframeSequenceRbxmx(clip);
-    const filename = `haru-${rigId.toLowerCase()}-${safeName(clip.name, 'clip')}.rbxmx`;
-    await downloadText(filename, xml, 'application/xml');
-    showToast(`ส่งออก ${filename} แล้ว`);
-  } catch (error) {
-    showToast(`Animation export failed: ${error.message}`, 'error');
-  }
-}
-
 function exportSummaryChips(validation) {
   const chips = [
     `<span class="summary-chip">${formatNumber(validation.stats.objects)} objects</span>`,
@@ -753,12 +383,6 @@ function exportSummaryChips(validation) {
     chips.push('<span class="summary-chip warn">Cannot export</span>');
   }
   return chips.join('');
-}
-
-function clipSummary(rigId) {
-  const clip = ensureClip(rigId);
-  const validation = validateClip(clip);
-  return { clip, validation };
 }
 
 function buildExportModal() {
@@ -780,7 +404,7 @@ function buildExportModal() {
   const modelDisabled = !modelValidation.ok || snapshot.length === 0;
   const notices = [];
   if (snapshot.length === 0) {
-    notices.push('<div class="notice warn">ยังไม่มีโมเดลใน scene — เพิ่มวัตถุก่อน export โมเดล หรือ export animation ด้านล่างได้</div>');
+    notices.push('<div class="notice warn">ยังไม่มีโมเดลใน scene — add a model before exporting</div>');
   }
   if (modelValidation.errors.length > 0) {
     notices.push(`<div class="notice error"><strong>Problems:</strong><ul>${modelValidation.errors.slice(0, 6).map((error) => `<li>${escapeHtml(error)}</li>`).join('')}</ul></div>`);
@@ -791,23 +415,6 @@ function buildExportModal() {
   if (modelValidation.stats.degenerate > 0 && modelValidation.warnings.length === 0) {
     notices.push('<div class="notice warn">มี triangle ที่แบนหรือซ้ำ อาจทำให้ shading ผิดปกติ</div>');
   }
-
-  const r6 = clipSummary('R6');
-  const r15 = clipSummary('R15');
-  const animRows = [
-    { rig: 'R6', result: r6 },
-    { rig: 'R15', result: r15 },
-  ].map(({ rig, result }) => {
-    const keys = result.clip.keyframes.length;
-    const label = result.validation.ok
-      ? `${keys} keys · ${Number(result.clip.duration).toFixed(1)}s`
-      : escapeHtml(result.validation.errors[0] ?? 'Not ready');
-    return `
-      <div class="inline-fields" style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,.05)">
-        <div><div class="setting-title">${rig}</div><div class="setting-sub">${label}</div></div>
-        <button type="button" class="secondary-btn small" data-export="anim-${rig.toLowerCase()}" ${result.validation.ok ? '' : 'disabled'}>Download</button>
-      </div>`;
-  }).join('');
 
   return `
     <div class="modal-backdrop" data-modal-backdrop>
@@ -850,19 +457,12 @@ function buildExportModal() {
               </div>
             </article>
 
-            <article class="export-card wide">
-              <div class="export-card-head">
-                <span class="export-icon"><svg class="icon"><use href="#i-key"></use></svg></span>
-                <div><h3>Legacy animation data (experimental)</h3></div>
-              </div>
-              <p>Export legacy project clips as .rbxmx. Import and rig compatibility have not been verified; the old rig editor has been removed from the workspace.</p>
-              ${animRows}
-            </article>
+
           </div>
 
           <div class="howto">
             <h3>Import guide</h3>
-            <ol><li>In Roblox Studio, open File → Import and select your .glb, .gltf or .obj file.</li><li>Review scale, orientation and warnings before importing.</li><li>Legacy animation and Rustudio compatibility have not been verified.</li></ol>
+            <ol><li>In Roblox Studio, open File → Import and select your .glb, .gltf or .obj file.</li><li>Review scale, orientation and warnings before importing.</li><li>Rustudio compatibility has not been verified.</li></ol>
           </div>
         </div>
         <footer class="modal-footer">
@@ -882,7 +482,7 @@ function openExportModal() {
 function openHelpModal() {
   closeModal();
   state.modal = 'help';
-  refs.modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop><section class="modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title"><header class="modal-head"><div><div class="eyebrow">HARU STUDIO v0.4 PREVIEW</div><h2 class="modal-title" id="help-modal-title">Your workspace</h2></div><button type="button" class="icon-btn" data-close-modal aria-label="Close">✕</button></header><div class="modal-body"><div class="help-section"><h3>Create & sculpt</h3><p>Add a part or Sculpt Orb in the Model inspector. Select Sculpt and drag on the surface. Use two fingers to look or pinch to zoom, and drag three fingers to pan. Use the movement pad while looking to fly.</p></div><div class="help-section"><h3>Save projects</h3><p>Use Save in the toolbar or Haru's shortcut menu. Your project is saved on this device only. Clearing app data removes it.</p></div><div class="help-section"><h3>Roblox rig tools</h3><p>Generate a script for creating a base rig or a player's avatar in Roblox Studio. This does not import the avatar into Haru. The old approximate rig editor is not available in this preview.</p></div><div class="help-section"><h3>Export</h3><p>Export models as glTF or OBJ and check them in Roblox Studio. Studio and Rustudio compatibility has not been verified. Legacy animation export is experimental.</p></div><div class="help-section"><h3>Settings & assistant</h3><p>Choose a theme, control the assistant, and configure experimental local MCP in Settings.</p></div></div><footer class="modal-footer"><button type="button" class="secondary-btn" data-close-modal>Done</button></footer></section></div>`;
+  refs.modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop><section class="modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title"><header class="modal-head"><div><div class="eyebrow">HARU STUDIO v0.5 PREVIEW</div><h2 class="modal-title" id="help-modal-title">Your workspace</h2></div><button type="button" class="icon-btn" data-close-modal aria-label="Close">✕</button></header><div class="modal-body"><div class="help-section"><h3>Create & sculpt</h3><p>Add a part or Sculpt Orb in the Model inspector. Select Sculpt and drag on the surface. Use two fingers to look or pinch to zoom, and drag three fingers to pan. Use the movement pad while looking to fly.</p></div><div class="help-section"><h3>Save projects</h3><p>Use Save in the toolbar or Haru's shortcut menu. Your project is saved on this device only. Clearing app data removes it.</p></div><div class="help-section"><h3>Export</h3><p>Export models as glTF or OBJ and check them in Roblox Studio. Studio and Rustudio compatibility has not been verified.</p></div><div class="help-section"><h3>Settings & assistant</h3><p>Choose a theme, control the assistant, and configure experimental local MCP in Settings.</p></div></div><footer class="modal-footer"><button type="button" class="secondary-btn" data-close-modal>Done</button></footer></section></div>`;
   refs.modalRoot.querySelector('[data-close-modal]')?.focus();
 }
 
@@ -971,10 +571,6 @@ function setupEventListeners() {
     button.addEventListener('click', () => setBrush(button.dataset.brush));
   });
 
-  document.querySelectorAll('.rig-btn').forEach((button) => {
-    button.addEventListener('click', () => selectRig(button.dataset.rig));
-  });
-
   refs.sculptSymmetry.addEventListener('click', () => toggleSymmetry(!state.symmetry));
   refs.dockSymmetry.addEventListener('click', () => toggleSymmetry(!state.symmetry));
 
@@ -1021,61 +617,6 @@ function setupEventListeners() {
     if (row) viewer.select(row.dataset.selectId);
   });
 
-  refs.clipName.addEventListener('input', () => {
-    currentClip().name = refs.clipName.value;
-  });
-  refs.clipDuration.addEventListener('input', () => {
-    const value = Number(refs.clipDuration.value);
-    if (!Number.isFinite(value) || value <= 0) return;
-    const clip = currentClip();
-    clip.duration = Math.min(30, Math.max(0.1, value));
-    if (state.currentTime > clip.duration) {
-      state.currentTime = clip.duration;
-      state.poseDraft = currentSample();
-      viewer.setPose(state.poseDraft);
-      syncPoseControls();
-    }
-    updateAnimationTimeUI();
-    renderMarkers();
-    renderAnimationMeta();
-  });
-  refs.clipLoop.addEventListener('click', () => {
-    const clip = currentClip();
-    clip.loop = !clip.loop;
-    refs.clipLoop.setAttribute('aria-pressed', String(clip.loop));
-    renderAnimationMeta();
-  });
-
-  refs.animPlay.addEventListener('click', () => setPlaying(!state.playing));
-  refs.animAddKey.addEventListener('click', addKeyframe);
-  refs.animDeleteKey.addEventListener('click', deleteKeyframe);
-  refs.animScrub.addEventListener('input', () => {
-    setPlaying(false);
-    setCurrentTime(Number(refs.animScrub.value));
-  });
-
-  refs.poseX.addEventListener('input', () => {
-    if (state.playing) setPlaying(false);
-    setBoneAxis(0, Number(refs.poseX.value));
-    refs.poseXValue.textContent = `${Math.round(Number(refs.poseX.value))}°`;
-  });
-  refs.poseY.addEventListener('input', () => {
-    if (state.playing) setPlaying(false);
-    setBoneAxis(1, Number(refs.poseY.value));
-    refs.poseYValue.textContent = `${Math.round(Number(refs.poseY.value))}°`;
-  });
-  refs.poseZ.addEventListener('input', () => {
-    if (state.playing) setPlaying(false);
-    setBoneAxis(2, Number(refs.poseZ.value));
-    refs.poseZValue.textContent = `${Math.round(Number(refs.poseZ.value))}°`;
-  });
-  refs.resetBone.addEventListener('click', () => {
-    if (!state.poseDraft) state.poseDraft = currentSample();
-    const pose = clonePose(state.poseDraft);
-    pose[state.selectedBone] = [0, 0, 0];
-    commitDraftPose(pose);
-  });
-
   refs.modalRoot.addEventListener('click', (event) => {
     if (event.target.matches('[data-modal-backdrop]')) {
       closeModal();
@@ -1089,8 +630,6 @@ function setupEventListeners() {
     if (exportButton) {
       const kind = exportButton.dataset.export;
       if (kind === 'glb' || kind === 'gltf' || kind === 'obj' || kind === 'mtl') exportModel(kind);
-      if (kind === 'anim-r6') exportAnimation('R6');
-      if (kind === 'anim-r15') exportAnimation('R15');
     }
   });
 
@@ -1216,7 +755,7 @@ function openLibrary(initial = false) {
   overlay.className = 'library-overlay';
   overlay.setAttribute('aria-label', 'Project library');
   overlay.classList.add('project-home');
-  overlay.innerHTML = `<aside class="home-sidebar"><div class="home-brand"><img src="/haru-app-icon.png" alt=""><div><strong>haru<span>studio</span></strong><small>YOUR CREATIVE SPACE</small></div></div><div class="home-nav-label">WORKSPACE</div><button class="home-nav active" data-home="projects">▦ <span>Projects</span></button><button class="home-nav" data-home="settings">⚙ <span>Settings</span></button><div class="home-sidebar-bottom"><div class="home-status"><i></i> Ready to create</div><small>Haru Studio · v0.4 preview</small></div></aside>
+  overlay.innerHTML = `<aside class="home-sidebar"><div class="home-brand"><img src="/haru-app-icon.png" alt=""><div><strong>haru<span>studio</span></strong><small>YOUR CREATIVE SPACE</small></div></div><div class="home-nav-label">WORKSPACE</div><button class="home-nav active" data-home="projects">▦ <span>Projects</span></button><button class="home-nav" data-home="settings">⚙ <span>Settings</span></button><div class="home-sidebar-bottom"><div class="home-status"><i></i> Ready to create</div><small>Haru Studio · v0.5 preview</small></div></aside>
     <div class="home-content"><header class="home-top"><span>YOUR WORKSPACE <b>/</b> PROJECTS</span><div class="home-top-actions"><button class="home-icon" data-home="settings" aria-label="Settings">⚙</button><button class="home-avatar" data-home="assistant" aria-label="Show bunny assistant"><img src="/haru-bunny.png" alt=""></button></div></header><div class="home-body"><div class="home-hero"><div class="hero-copy"><div class="hero-badge"><i></i> YOUR SPACE TO CREATE</div><h1>Make something<br><em>wonderful.</em></h1><p>From the first shape to the final detail.<br>Everything starts with an idea.</p><div class="library-actions"><button class="library-button primary" data-library="new">＋ &nbsp;New project</button><button class="library-button" data-library="close">Open editor ↗</button></div></div><div class="hero-decoration"><div class="hero-orbit orbit-one"></div><div class="hero-orbit orbit-two"></div><div class="hero-sphere"></div><span class="hero-star">✦</span><img src="/haru-bunny.png" alt="Haru bunny mascot"></div></div><div class="projects-heading"><div><div class="overline">YOUR CREATIONS</div><h2>Recent projects <span data-project-count>0</span></h2></div><div class="library-actions"><button class="library-button" data-library="backup">↓ &nbsp;Backup</button><button class="library-button" data-library="restore">↑ &nbsp;Open backup</button><button class="library-button" data-library="save">↥ &nbsp;Save current</button></div><input type="file" data-library="file" accept=".haru,.json,application/json" hidden></div><p class="library-hint home-storage">Stored on this device only. Clearing app data deletes projects.</p><div class="library-grid"></div><div class="home-footer"><span>MADE FOR LITTLE BIG IDEAS ✦</span><span>LOCAL WORKSPACE</span></div></div></div>`;
   document.body.appendChild(overlay);
   const grid = overlay.querySelector('.library-grid');
@@ -1238,11 +777,9 @@ function openLibrary(initial = false) {
           project = parseProjectFile(raw);
           viewer.restoreProject(project.objects, project.groups ?? []);
           viewer.setEnvironment(project.environment);
-          state.clips = new Map(project.clips); ensureClip('R6'); ensureClip('R15');
+          state.clips = new Map(project.clips); // Preserve legacy data without exposing an editor.
           state.rigId = project.rigId === 'R15' ? 'R15' : 'R6';
-          state.selectedBone = 'Head'; state.currentTime = 0; state.playing = false; state.poseDraft = null;
           currentSlot = slot; currentProjectName = project.name || 'Untitled Project'; $('project-name').textContent = currentProjectName;
-          document.querySelectorAll('.rig-btn').forEach((button) => button.classList.toggle('is-active', button.dataset.rig === state.rigId));
           setMode('object'); savedFingerprint = projectFingerprint(); overlay.remove();
         } catch (error) { alert(`Could not open project: ${error.message}`); }
       };
@@ -1275,19 +812,17 @@ function openLibrary(initial = false) {
       // restoreProject parses every mesh before swapping the scene.
       viewer.restoreProject(project.objects, project.groups ?? []);
       viewer.setEnvironment(project.environment);
-      state.clips = new Map(project.clips); ensureClip('R6'); ensureClip('R15');
+      state.clips = new Map(project.clips); // Preserve legacy data without exposing an editor.
       state.rigId = project.rigId === 'R15' ? 'R15' : 'R6';
-      state.selectedBone = 'Head'; state.currentTime = 0; state.playing = false; state.poseDraft = null;
       currentSlot = null; currentProjectName = String(project.name || 'Imported Project').slice(0, 80); $('project-name').textContent = currentProjectName;
       setMode('object'); savedFingerprint = null; overlay.remove(); showToast('Backup opened. Save it to a project slot.');
     } catch (error) { alert(`Could not open backup: ${error.message}`); }
   };
   overlay.querySelector('[data-library="new"]').onclick = async () => {
     if (!(await confirmUnsaved('Starting a new project will replace the current workspace.'))) return;
-    viewer.restoreProject([]); viewer.setEnvironment(); state.clips = new Map(); ensureClip('R6'); ensureClip('R15');
+    viewer.restoreProject([]); viewer.setEnvironment(); state.clips = new Map();
     currentSlot = null; currentProjectName = 'Untitled Project'; $('project-name').textContent = currentProjectName;
-    state.rigId = 'R6'; state.selectedBone = 'Head'; state.currentTime = 0; state.playing = false; state.poseDraft = null;
-    document.querySelectorAll('.rig-btn').forEach((button) => button.classList.toggle('is-active', button.dataset.rig === state.rigId));
+    state.rigId = 'R6';
     setMode('object'); savedFingerprint = projectFingerprint(); overlay.remove();
   };
   render();
@@ -1312,7 +847,7 @@ function setBunnyVisible(visible) { updateSettings({ bunny: visible }); }
 function openSettings() {
   if (document.querySelector('.settings-screen')) return;
   const overlay = document.createElement('section'); overlay.className = 'settings-screen';
-  overlay.innerHTML = `<div class="settings-card"><div class="settings-head"><div><div class="overline">MAKE IT YOURS</div><h1>Settings</h1><p>Customize your creative space.</p></div><button class="home-icon" data-setting="close" aria-label="Close settings">✕</button></div><div class="settings-section"><div><h2>Color theme</h2><p>Choose an accent for your workspace.</p></div><div class="theme-choices"><button data-theme-choice="rose"><i></i>Rose</button><button data-theme-choice="lavender"><i></i>Lavender</button><button data-theme-choice="ocean"><i></i>Ocean</button></div></div><div class="settings-section setting-inline"><div><h2>Haru assistant</h2><p>Show the bunny in your workspace. Tap or hold for shortcuts.</p></div><button class="library-button" data-setting="bunny"></button></div><div class="settings-section mcp-settings"><div><div class="settings-title-row"><h2>MCP connections</h2><span class="coming-soon">EXPERIMENTAL</span></div><p>Allow a local MCP client to read this project and add parts while the app is open. Only enable for clients you trust.</p><p>Local device only. A client on another device needs a secure tunnel or USB port forwarding; cloud AI services cannot reach this local address directly.</p></div><label>Server address<input data-mcp-url readonly></label><label>Access token<input data-mcp-token type="password" readonly autocomplete="off"></label><div class="library-actions"><button class="library-button primary" data-mcp-start>Start server</button><button class="library-button" data-mcp-stop>Stop</button><button class="library-button" data-mcp-show>Show token</button><button class="library-button" data-mcp-copy>Copy token</button><button class="library-button" data-mcp-token-reset>New token</button><button class="library-button" data-mcp-url-reset>New address</button></div><p data-mcp-status role="status">Checking availability…</p></div><div class="settings-section"><h2>Project storage</h2><p>Projects are saved manually on this device. Clearing browser or app data removes them.</p></div></div>`;
+  overlay.innerHTML = `<div class="settings-card"><div class="settings-head"><div><div class="overline">MAKE IT YOURS</div><h1>Settings</h1><p>Customize your creative space.</p></div><button class="home-icon" data-setting="close" aria-label="Close settings">✕</button></div><div class="settings-section"><div><h2>Color theme</h2><p>Choose an accent for your workspace.</p></div><div class="theme-choices"><button data-theme-choice="rose"><i></i>Rose</button><button data-theme-choice="lavender"><i></i>Lavender</button><button data-theme-choice="ocean"><i></i>Ocean</button></div></div><div class="settings-section setting-inline"><div><h2>Haru assistant</h2><p>Show the bunny in your workspace. Tap or hold for shortcuts.</p></div><button class="library-button" data-setting="bunny"></button></div><div class="settings-section mcp-settings"><div><div class="settings-title-row"><h2>MCP connections</h2><span class="coming-soon">EXPERIMENTAL</span></div><p>Allow a local MCP client to read this project and add parts while the app is open. Only enable for clients you trust.</p><p>Connect a trusted computer over USB using the Haru MCP bridge and ADB. See docs/MCP-USB.md. Cloud-only agents cannot reach this local address directly.</p></div><label>Server address<input data-mcp-url readonly></label><label>Access token<input data-mcp-token type="password" readonly autocomplete="off"></label><div class="library-actions"><button class="library-button primary" data-mcp-start>Start server</button><button class="library-button" data-mcp-stop>Stop</button><button class="library-button" data-mcp-show>Show token</button><button class="library-button" data-mcp-copy>Copy token</button><button class="library-button" data-mcp-token-reset>New token</button><button class="library-button" data-mcp-url-reset>New address</button></div><p data-mcp-status role="status">Checking availability…</p></div><div class="settings-section"><h2>Project storage</h2><p>Projects are saved manually on this device. Clearing browser or app data removes them.</p></div></div>`;
   document.body.appendChild(overlay);
   const refresh = () => {
     const settings = getSettings();
@@ -1362,7 +897,7 @@ function openSettings() {
 }
 function initBunny() {
   const shell = document.createElement('div'); shell.id = 'haru-assistant'; shell.className = 'bunny-assistant';
-  shell.innerHTML = `<div class="bunny-menu" hidden><div class="bunny-menu-title">Hi, I'm Haru <span>✦</span></div><p>What shall we make?</p><button data-bunny="save">↥ &nbsp; Save project</button><button data-bunny="sculpt">◉ &nbsp; Add sculpt orb</button><button data-bunny="frame">⌾ &nbsp; Frame selection</button><button data-bunny="rig">◇ &nbsp; Roblox rig tools</button><button data-bunny="hide">× &nbsp; Hide assistant</button></div><button class="bunny-trigger" type="button" aria-label="Open Haru assistant shortcuts" aria-expanded="false"><img src="/haru-bunny.png" alt=""><span class="bunny-online"></span></button>`;
+  shell.innerHTML = `<div class="bunny-menu" hidden><div class="bunny-menu-title">Hi, I'm Haru <span>✦</span></div><p>What shall we make?</p><button data-bunny="save">↥ &nbsp; Save project</button><button data-bunny="sculpt">◉ &nbsp; Add sculpt orb</button><button data-bunny="frame">⌾ &nbsp; Frame selection</button><button data-bunny="hide">× &nbsp; Hide assistant</button></div><button class="bunny-trigger" type="button" aria-label="Open Haru assistant shortcuts" aria-expanded="false"><img src="/haru-bunny.png" alt=""><span class="bunny-online"></span></button>`;
   document.body.appendChild(shell); const trigger = shell.querySelector('.bunny-trigger'); const menu = shell.querySelector('.bunny-menu');
   const face = trigger.querySelector('img');
   // Preload all expressions so a tap never waits for the image to download.
@@ -1384,22 +919,10 @@ function initBunny() {
     hideMenu();
     if (button.dataset.bunny === 'hide') { setBunnyVisible(false); return; }
     if (button.dataset.bunny === 'frame') { viewer.frameSelected(); react('happy'); }
-    if (button.dataset.bunny === 'rig') { openAvatarTools(); react('curious'); }
     if (button.dataset.bunny === 'sculpt') { viewer.addPrimitive('sculptOrb'); setMode('sculpt'); react('happy'); }
     if (button.dataset.bunny === 'save') openSaveDialog(() => react('happy'));
   });
   applySettings();
-}
-
-function openAvatarTools() {
-  const overlay = document.createElement('section'); overlay.className = 'library-overlay';
-  overlay.innerHTML = `<aside class="library-sidebar"><div class="library-logo"><span>●</span> HARU<br>STUDIO</div><p>ROBLOX AVATAR</p></aside><div class="library-main"><div class="library-heading"><div><h1>Roblox avatar</h1><p class="library-hint">Generate a standard R6 or R15 base rig in Roblox Studio, or enter a player username / ID to request their appearance.</p></div><button class="library-button" data-action="close">Back to editor</button></div><div class="vfx-form"><label>Username or user ID (optional)<input name="identifier" type="text" placeholder="Leave empty for a base rig" maxlength="20"></label><label>Rig type<select name="rig"><option>R15</option><option>R6</option></select></label></div><p class="library-hint">Export or copy the script, then run it in the Roblox Studio Command Bar. Network access and avatar asset permissions are required. This does not import the avatar into Haru Studio or Rustudio.</p><div class="library-actions"><button class="library-button primary" data-action="download">Export .lua</button><button class="library-button" data-action="copy">Copy script</button></div><p class="library-hint" role="status"></p></div>`;
-  document.body.appendChild(overlay);
-  const command = () => buildAvatarCommand(overlay.querySelector('[name="identifier"]').value, overlay.querySelector('[name="rig"]').value);
-  const status = overlay.querySelector('[role="status"]');
-  overlay.querySelector('[data-action="close"]').onclick = () => overlay.remove();
-  overlay.querySelector('[data-action="download"]').onclick = async () => { try { await downloadText('haru-avatar.lua', command(), 'text/plain'); status.textContent = 'Script ready. Paste it into the Roblox Studio Command Bar.'; } catch (e) { status.textContent = e.message; } };
-  overlay.querySelector('[data-action="copy"]').onclick = async () => { try { await navigator.clipboard.writeText(command()); status.textContent = 'Copied. Paste it into the Roblox Studio Command Bar.'; } catch (e) { status.textContent = `Copy failed: ${e.message}. Use Export instead.`; } };
 }
 
 function openEnvironment() {
@@ -1469,8 +992,8 @@ function openVfx() {
       <label>Roblox texture ID · optional<input data-vfx-field name="texture" inputmode="numeric" placeholder="Default texture"></label></div>
     <div class="vfx-actions"><button class="library-button primary" data-vfx="apply" data-vfx-needs-part>✦ Add / update effect</button><button class="library-button" data-vfx="remove" data-vfx-needs-part>Remove</button></div>
     <p class="library-hint">The dots are an approximate preview. One effect per part. Texture is not shown in the preview. Save your project to keep the settings.</p>
-    <div class="vfx-step">03 &nbsp; USE IN ROBLOX STUDIO</div><p class="library-hint">GLB and OBJ contain the model only, not particles. Select the corresponding part in Roblox Studio and run this script in the Command Bar.</p>
-    <div class="vfx-actions"><button class="library-button" data-vfx="download" data-vfx-needs-part>Export .lua</button><button class="library-button" data-vfx="copy" data-vfx-needs-part>Copy script</button></div><p class="vfx-status" data-vfx="status" role="status"></p></div>`;
+    <div class="vfx-step">03 &nbsp; USE IN ROBLOX STUDIO</div><p class="library-hint">GLB and OBJ contain the model only. Export the experimental .rbxmx emitter, insert it into a Part or Attachment in Roblox Studio, or run the script in Studio. Import and Rustudio compatibility are not yet verified.</p>
+    <div class="vfx-actions"><button class="library-button primary" data-vfx="download-xml" data-vfx-needs-part>Export .rbxmx</button><button class="library-button" data-vfx="download" data-vfx-needs-part>Export .lua</button><button class="library-button" data-vfx="copy" data-vfx-needs-part>Copy script</button></div><p class="vfx-status" data-vfx="status" role="status"></p></div>`;
   document.body.appendChild(panel);
   const values = () => Object.fromEntries([...panel.querySelectorAll('[data-vfx-field]')].map((input) => [input.name, input.value]));
   const status = panel.querySelector('[data-vfx="status"]');
@@ -1479,6 +1002,12 @@ function openVfx() {
   panel.querySelector('[data-vfx="apply"]').onclick = () => { try { viewer.setParticleEffect(viewer.selected, values()); refreshVfxSelection(); status.textContent = 'Effect added. Remember to save your project.'; } catch (e) { status.textContent = e.message; } };
   panel.querySelector('[data-vfx="remove"]').onclick = () => { viewer.setParticleEffect(viewer.selected, null); refreshVfxSelection(); status.textContent = 'Effect removed. Remember to save your project.'; };
   const command = () => { const effect = viewer.selected?.userData.particleEffect; if (!effect) throw new Error('Add an effect to this part first.'); return buildParticleCommand(effect); };
+  panel.querySelector('[data-vfx="download-xml"]').onclick = async () => { try {
+    const effect = viewer.selected?.userData.particleEffect;
+    if (!effect) throw new Error('Add an effect to this part first.');
+    await downloadText('haru-particles.rbxmx', buildParticleRbxmx(effect), 'application/xml');
+    status.textContent = 'Emitter file saved. Import and parent it to a Part or Attachment; compatibility is not yet verified.';
+  } catch (error) { status.textContent = error.message; } };
   panel.querySelector('[data-vfx="download"]').onclick = async () => { try { await downloadText('haru-particles.lua', command(), 'text/plain'); status.textContent = 'Script saved. Select the corresponding part in Roblox Studio before running it.'; } catch (e) { status.textContent = e.message; } };
   panel.querySelector('[data-vfx="copy"]').onclick = async () => { try { await navigator.clipboard.writeText(command()); status.textContent = 'Copied. Select the corresponding part in Roblox Studio before running it.'; } catch (e) { status.textContent = `Copy failed: ${e.message}`; } };
   refreshVfxSelection();
@@ -1524,17 +1053,12 @@ function setupMovementPad() {
 }
 
 function initialize() {
-  ensureClip('R6');
-  ensureClip('R15');
   renderShapeLibrary();
   setupEventListeners();
   setupMovementPad();
   toggleSymmetry(true);
   setBrush('clay');
   syncBrushControls();
-  document.querySelectorAll('.rig-btn').forEach((button) => {
-    button.classList.toggle('is-active', button.dataset.rig === state.rigId);
-  });
   setMode('object');
   renderSceneStats(viewer.getStats());
   renderOutliner();
@@ -1543,8 +1067,6 @@ function initialize() {
   $('mobile-projects-btn').addEventListener('click', goToProjects);
   $('vfx-btn').addEventListener('click', openVfx);
   $('environment-btn').addEventListener('click', openEnvironment);
-  $('avatar-btn').addEventListener('click', openAvatarTools);
-  $('rig-tools-btn').addEventListener('click', openAvatarTools);
   $('settings-btn').addEventListener('click', openSettings);
   $('quick-save-btn').addEventListener('click', () => openSaveDialog());
   initBunny();
