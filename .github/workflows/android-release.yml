@@ -49,3 +49,15 @@ jobs:
         with:
           name: HaruStudio-v0.2-apk
           path: HaruStudio-v0.2.apk
+
+      - name: Attach APK to matching preview release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag_sha="$(git ls-remote origin refs/tags/v0.2-preview | cut -f1)"
+          if [ -n "$tag_sha" ] && [ "$tag_sha" = "$GITHUB_SHA" ]; then
+            gh release upload v0.2-preview HaruStudio-v0.2.apk --clobber
+          else
+            echo "No matching v0.2-preview release tag; keeping APK as workflow artifact only."
+          fi
